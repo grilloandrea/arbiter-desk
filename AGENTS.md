@@ -1,0 +1,454 @@
+# AGENTS.md — ArbiterDesk
+
+> Read this file at the start of every Build session. It is the primary context source.
+> Update it at the end of every step, together with tests and documentation.
+
+## 1. Project
+
+**ArbiterDesk** is a Windows-first, 100% offline Electron desktop application for managing
+individual and team chess tournaments. It is an independent project, not a clone of Vega or
+VegaTeam, and must not use their proprietary code or assets.
+
+Repository: `arbiter-desk`
+
+Current status: **Step 1 implementation and local verification complete.** Repository
+publication is performed in the closing Git step. Pairing, standings, tournament CRUD,
+projector and packaging are intentionally not implemented yet.
+
+## 2. Non-negotiable constraints
+
+- 100% offline: no remote API, CDN, font, telemetry, crash reporter, update service or
+  external asset.
+- Local SQLite database per tournament, copyable as a single file.
+- No artificial limits on players, teams, rounds or boards per team.
+- `better-sqlite3` may be loaded only in the Electron Main process.
+- Renderer has no Node.js, no SQLite and no arbitrary filesystem access.
+- All scores are stored and accumulated as integer half-points (`_x2`).
+- Chess engines must be deterministic, pure and testable without Electron.
+- Snapshot before every round generation/regeneration and every retroactive recalculation.
+- Manual arbitration overrides are allowed but must be visible, recorded and auditable.
+- Never claim FIDE Dutch C.04.3 certification or complete FIDE C.07 2026 compliance.
+
+## 3. Fixed stack and versions
+
+- Electron `45.7.0`
+- electron-vite `5.0.0`
+- Vite `7.3.8`
+- React `18.3.1`
+- TypeScript `5.9.3` with strict mode
+- Tailwind CSS `3.4.19`
+- Lucide React `1.91.0`
+- `@fontsource/inter` `5.3.2`, `@fontsource/jetbrains-mono` `5.3.1`
+- `better-sqlite3` `13.2.0`
+- `@electron/rebuild` `4.2.1`
+- Vitest `4.1.12`
+
+Versions are pinned exactly. `package-lock.json` is committed and must not be ignored.
+
+## 4. Architecture
+
+```text
+Admin renderer (React) ──┐
+Projector renderer ──────┼── preload/contextBridge ── Main process
+                         │                              ├─ IPC validation
+                         │                              ├─ tournament services
+                         │                              ├─ SQLite owner
+                         │                              └─ snapshots / print / PDF
+                         │
+                         └── future worker: pure pairing engine
+```
+
+Current implementation:
+
+- `src/main/index.ts` — app lifecycle, single-instance lock, global window hardening.
+- `src/main/windows/mainWindow.ts` — secure `BrowserWindow`.
+- `src/main/security/hardenSession.ts` — denies remote network, permissions, downloads.
+- `src/main/security/networkPolicy.ts` — pure allow/deny policy with tests.
+- `src/main/security/trustedSenders.ts` — IPC sender allowlist.
+- `src/main/ipc/router.ts` — health IPC only.
+- `src/main/db/connection.ts` — SQLite factory, pragmas and `DatabaseManager`.
+- `src/preload/index.ts` — typed `window.arbiterDesk.getHealth()`.
+- `src/renderer` — minimal React shell; no business logic.
+- `src/shared` — IPC types and `_x2` score helpers.
+
+Planned architecture:
+
+- Main owns a single-writer command queue and one open tournament connection.
+- Every mutation runs in a transaction, increments `tournaments.revision`, appends
+  `audit_log`, commits, then broadcasts `tournament:updated` to all windows.
+- The projector is a separate window with read-only preload; Main rejects mutations from it.
+- Pairing runs in a worker thread on a plain snapshot to avoid blocking the UI.
+- Future engine modules live under `src/core/pairing` and `src/core/standings`, with no
+  Electron, filesystem or SQLite imports.
+
+## 5. Folder structure
+
+```text
+docs/                 architecture, database, rules, testing
+scripts/              smoke-main.mjs, smoke-worker.cjs, rebuild-native.mjs, verify-native.cjs
+src/
+  main/
+    db/               SQLite connection and future repositories/migrations
+    ipc/              IPC router
+    security/         network, session and sender hardening
+    services/         planned Step 4+
+    windows/          window factories
+    workers/          planned Step 2
+  preload/            contextBridge API
+  renderer/           React admin shell; projector entry planned Step 6
+  shared/             IPC types, half-point helpers
+tests/
+  unit/               pure Vitest tests
+  property/           planned Step 2
+  integration/        planned Step 4
+AGENTS.md
+electron.vite.config.ts
+vitest.config.ts
+```
+
+## 6. Commands and native ABI
+
+```bash
+npm install
+npm run dev
+npm run typecheck
+npm test
+npm run test:watch
+npm run build
+npm run rebuild        # best-effort source rebuild + verified N-API fallback
+npm run rebuild:source # force @electron/rebuild (requires C++ build tools)
+npm run rebuild:node   # better-sqlite3 for local Node
+npm run smoke:main
+```
+
+ABI rule:
+
+- Electron and system Node can have different ABIs.
+- `better-sqlite3` 13 ships Node-API prebuilds that are ABI-stable across both runtimes.
+- `npm run rebuild` attempts a source rebuild through `@electron/rebuild`; if no C++ toolchain
+  is available, it verifies the shipped prebuild by loading the module inside Electron.
+- `npm run rebuild:source` forces a source rebuild and is the correct command after installing
+  Visual Studio Build Tools.
+- Node-hosted database tests built from source require `npm run rebuild:node`, then
+  `npm run rebuild` again for Electron.
+- Step 1 Vitest tests are pure and do not load the native module.
+- `npm run smoke:main` bundles the real connection module and runs it through the Electron
+  binary with `ELECTRON_RUN_AS_NODE=1`, so it always uses the Electron ABI.
+
+## 7. SQLite schema v1 (target; migration in Step 4)
+
+Conventions: IDs `TEXT` UUID, timestamps `TEXT` ISO-8601 UTC, booleans `INTEGER` 0/1, JSON
+`TEXT`, scores `INTEGER` `_x2`. `PRAGMA foreign_keys = ON`, `journal_mode = WAL`,
+`synchronous = FULL`, `busy_timeout = 5000`.
+
+```sql
+CREATE TABLE schema_migrations (
+  version INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  applied_at TEXT NOT NULL
+);
+
+CREATE TABLE tournaments (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('INDIVIDUAL','TEAM')),
+  pairing_system TEXT NOT NULL CHECK (pairing_system IN ('SWISS','ROUND_ROBIN')),
+  pairing_ruleset TEXT NOT NULL,
+  tiebreak_ruleset TEXT NOT NULL,
+  round_robin_cycles INTEGER NOT NULL DEFAULT 1 CHECK (round_robin_cycles IN (1,2)),
+  total_rounds INTEGER NOT NULL CHECK (total_rounds >= 1),
+  boards_per_team INTEGER NOT NULL DEFAULT 4 CHECK (boards_per_team >= 1),
+  enforce_board_order INTEGER NOT NULL DEFAULT 1 CHECK (enforce_board_order IN (0,1)),
+  scoring_game TEXT NOT NULL CHECK (scoring_game IN ('1-0.5-0','3-1-0')),
+  scoring_match TEXT NOT NULL CHECK (scoring_match IN ('2-1-0','3-1-0')),
+  initial_ranking_rule TEXT NOT NULL,
+  initial_seed TEXT,
+  initial_color TEXT NOT NULL DEFAULT 'W' CHECK (initial_color IN ('W','B')),
+  tie_breaks TEXT NOT NULL,
+  bye_points_mode REAL NOT NULL DEFAULT 0 CHECK (bye_points_mode IN (0,0.5)),
+  category_reference_year INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('SETUP','ACTIVE','COMPLETED')),
+  revision INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE teams (
+  id TEXT PRIMARY KEY,
+  tournament_id TEXT NOT NULL REFERENCES tournaments(id),
+  tpn INTEGER NOT NULL CHECK (tpn >= 1),
+  name TEXT NOT NULL,
+  club TEXT,
+  average_elo REAL NOT NULL DEFAULT 0,
+  average_elo_sum INTEGER NOT NULL DEFAULT 0,
+  average_elo_count INTEGER NOT NULL DEFAULT 0,
+  is_withdrawn INTEGER NOT NULL DEFAULT 0 CHECK (is_withdrawn IN (0,1)),
+  paused_rounds TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  UNIQUE (tournament_id, tpn)
+);
+
+CREATE TABLE players (
+  id TEXT PRIMARY KEY,
+  tournament_id TEXT NOT NULL REFERENCES tournaments(id),
+  team_id TEXT REFERENCES teams(id) ON DELETE RESTRICT,
+  tpn INTEGER,
+  roster_order INTEGER CHECK (roster_order >= 1),
+  first_name TEXT NOT NULL,
+  last_name TEXT NOT NULL,
+  gender TEXT NOT NULL DEFAULT 'M' CHECK (gender IN ('M','F')),
+  birth_year INTEGER,
+  title_category TEXT NOT NULL DEFAULT 'NC',
+  elo_fide INTEGER NOT NULL DEFAULT 0 CHECK (elo_fide >= 0),
+  elo_fsi INTEGER NOT NULL DEFAULT 0 CHECK (elo_fsi >= 0),
+  federation TEXT NOT NULL DEFAULT 'ITA',
+  fide_id TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0,1)),
+  paused_rounds TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (tournament_id, tpn),
+  UNIQUE (team_id, roster_order)
+);
+
+CREATE TABLE rounds (
+  id TEXT PRIMARY KEY,
+  tournament_id TEXT NOT NULL REFERENCES tournaments(id),
+  round_number INTEGER NOT NULL CHECK (round_number >= 1),
+  status TEXT NOT NULL CHECK (status IN ('DRAFT','PUBLISHED','COMPLETED')),
+  engine_version TEXT,
+  input_hash TEXT,
+  pairing_seed TEXT,
+  generated_at TEXT,
+  published_at TEXT,
+  completed_at TEXT,
+  UNIQUE (tournament_id, round_number)
+);
+
+CREATE TABLE matches (
+  id TEXT PRIMARY KEY,
+  round_id TEXT NOT NULL REFERENCES rounds(id),
+  table_number INTEGER NOT NULL CHECK (table_number >= 1),
+  white_entity_id TEXT NOT NULL,
+  black_entity_id TEXT,
+  white_match_pts_x2 INTEGER NOT NULL DEFAULT 0,
+  black_match_pts_x2 INTEGER NOT NULL DEFAULT 0,
+  white_board_pts_x2 INTEGER NOT NULL DEFAULT 0,
+  black_board_pts_x2 INTEGER NOT NULL DEFAULT 0,
+  bye_type TEXT NOT NULL DEFAULT 'NONE'
+    CHECK (bye_type IN ('NONE','PAIRING_BYE','REQUESTED_BYE','FORFEIT','SCHEDULED_BYE')),
+  origin TEXT NOT NULL DEFAULT 'ENGINE'
+    CHECK (origin IN ('ENGINE','MANUAL','BERGER','LATE_ENTRY','ABSENCE')),
+  is_manual INTEGER NOT NULL DEFAULT 0 CHECK (is_manual IN (0,1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (round_id, table_number),
+  CHECK (white_entity_id <> black_entity_id)
+);
+
+CREATE TABLE games (
+  id TEXT PRIMARY KEY,
+  match_id TEXT NOT NULL REFERENCES matches(id),
+  board_number INTEGER NOT NULL CHECK (board_number >= 1),
+  white_player_id TEXT REFERENCES players(id) ON DELETE RESTRICT,
+  black_player_id TEXT REFERENCES players(id) ON DELETE RESTRICT,
+  result TEXT NOT NULL DEFAULT 'PENDING'
+    CHECK (result IN ('PENDING','1-0','0-1','1/2-1/2','1F-0F','0F-1F','0F-0F','BYE')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (match_id, board_number)
+);
+
+CREATE TABLE pairing_warnings (
+  id TEXT PRIMARY KEY,
+  round_id TEXT NOT NULL REFERENCES rounds(id),
+  match_id TEXT REFERENCES matches(id),
+  entity_id TEXT,
+  code TEXT NOT NULL,
+  severity TEXT NOT NULL CHECK (severity IN ('INFO','WARNING','ERROR')),
+  details_json TEXT NOT NULL,
+  acknowledged INTEGER NOT NULL DEFAULT 0 CHECK (acknowledged IN (0,1)),
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE audit_log (
+  id TEXT PRIMARY KEY,
+  tournament_id TEXT NOT NULL REFERENCES tournaments(id),
+  revision INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  entity_type TEXT,
+  entity_id TEXT,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+```
+
+Indexes: `teams(tournament_id, tpn)`, `teams(tournament_id, is_withdrawn)`,
+`players(tournament_id, tpn)`, `players(team_id, roster_order)`,
+`players(tournament_id, is_active)`, `matches(round_id)`, `matches(white_entity_id)`,
+`matches(black_entity_id)`, `games(match_id)`, `games(white_player_id)`,
+`games(black_player_id)`, `pairing_warnings(round_id)`, `audit_log(tournament_id, revision)`.
+
+## 8. Scores and rulesets
+
+Scores are integer half-points:
+
+| Display | `_x2` |
+|---|---:|
+| 0 | 0 |
+| 0.5 | 1 |
+| 1.0 | 2 |
+| 1.5 | 3 |
+| 2.0 | 4 |
+| 3.0 | 6 |
+
+Ruleset identifiers:
+
+- `pairing_ruleset = CUSTOM_WEIGHTED_SWISS_V1`
+- `tiebreak_ruleset = SIMPLIFIED_C07_V1`
+
+`CUSTOM_WEIGHTED_SWISS_V1` is inspired by FIDE C.04.1 and uses deterministic weighted
+Blossom matching. It is **not** a full FIDE Dutch C.04.3 implementation.
+
+`SIMPLIFIED_C07_V1` implements BH-C1, BH, SB, GP, DE, WIN and BWG with the custom unplayed
+round rule below. It is **not** full FIDE C.07 2026.
+
+## 9. Critical business rules
+
+### BYE / assenze / forfait
+
+- Late Swiss entry at round `R > 1`: `REQUESTED_BYE` at 0 points for rounds `1..R-1`.
+- Requested bye: 0 or 0.5 points according to `bye_points_mode`.
+- Pairing-allocated bye (odd active pool):
+  - lowest score;
+  - highest TPN on ties;
+  - never to a participant who already received a pairing-allocated bye or forfeit win;
+  - requested bye does not make a participant ineligible;
+  - no eligible participant → `BYE_ELIGIBILITY_EXHAUSTED`, never a silent second bye.
+- Individual `PAIRING_BYE`: 1 point.
+- Team `PAIRING_BYE`: 2 match points + `boards_per_team / 2` game points.
+- Odd round robin: dummy participant and `SCHEDULED_BYE` at 0 points.
+- Forfeits convert to the configured scale, add no colour history and do not increment
+  `WIN`/`BWG`.
+
+### Colours
+
+- `color_diff = white games - black games`, from over-the-board games only.
+- Forbid `|color_diff| > 2` and three consecutive equal colours in automatic pairing.
+- Absolute preference: `|color_diff| >= 2` or last two played colours equal.
+- Strong: `|color_diff| == 1`.
+- Mild: `color_diff == 0`, alternate from the last colour.
+- Tie: opposing colour furthest back, then lower TPN.
+- Last-round exceptions only when mathematically unavoidable, minimal and warned.
+- Teams: colours belong to the team. Home has White on odd boards, Away on even boards.
+  Inverting a match swaps all board colours.
+
+### Swiss
+
+- Round 1: TPN `1..N`, `S1` first half, `S2` second half, pair by index.
+- Later rounds: score groups, TPN order, S1/S2, downfloaters, weighted Blossom.
+- No rematch at any cost.
+- Integer costs, maximum cardinality first, then minimum cost.
+- No greedy/Hungarian approximation on a general graph.
+- No infinite retry; structured failure with involved participants.
+
+### Round robin
+
+- Deterministic Berger rotation with fixed pivot `N`.
+- Odd field: dummy bye.
+- Double cycle: reverse colours and swap last two rounds of the first cycle.
+- Late entry after round 1 breaks the canonical schedule; require explicit reset or new
+  tournament.
+
+### Standings and tie-breaks
+
+- Apply configured tie-breaks in order, partitioning tied groups.
+- Non-applicable criterion is skipped, not converted to zero.
+- Exhausted list → ex aequo; TPN only stable display.
+- Virtual opponent for every unplayed round in BH/BH-C1/SB has the participant's own final
+  score.
+- `DE` only if all tied participants have met.
+- `WIN`/`BWG` count over-the-board wins only.
+- Buchholz is not recommended in round robin; warn if selected.
+
+### Snapshots and reopening
+
+- Snapshot before round generation/regeneration, mass import, retroactive result correction,
+  restore and destructive operations.
+- Snapshot uses `db.backup()`, then `quick_check`, then atomic rename in `backups/`.
+- Snapshot failure aborts the mutation.
+- Reopening a completed round returns it to `PUBLISHED`; all standings recompute.
+- Future pairings are not auto-regenerated; mark them stale via `input_hash`.
+- Regeneration requires explicit confirmation and a new snapshot.
+
+## 10. IPC and security
+
+- `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`.
+- New windows, navigation, webviews, permissions and downloads are denied.
+- Production blocks all HTTP(S)/WebSocket traffic; development allows only the exact Vite
+  host.
+- Production CSP: `connect-src 'none'`, no objects, frames or forms.
+- IPC handlers validate sender identity.
+- Projector will use a read-only preload and be rejected for mutations.
+- All responses carry a revision; renderers ignore stale responses.
+- Broadcast `tournament:updated` only after commit.
+
+## 11. Step checklist
+
+- [x] **Step 1 — Foundations:** Git/GitHub, electron-vite + React + Tailwind, local fonts,
+  better-sqlite3 + rebuild, Vitest, docs and AGENTS.md.
+- [ ] **Step 2 — Pairing engine:** TPN, Swiss weighted Blossom, Berger, BYE/colour rules,
+  team helpers, Vitest.
+- [ ] **Step 3 — Standings and tie-breaks:** live/final standings, BH-C1, BH, SB, GP, DE,
+  WIN, BWG, cascade recalculation, Vitest.
+- [ ] **Step 4 — Dashboard/roster/import/backup:** tournament CRUD, unlimited players/teams,
+  CSV/XLSX import, snapshots and JSON/DB portability.
+- [ ] **Step 5 — Round manager:** editable drafts, warnings, colour inversion, team lineups,
+  keyboard results, reopening.
+- [ ] **Step 6 — Projector and PDF:** synchronized second window, print documents.
+- [ ] **Step 7 — Packaging and portfolio:** electron-builder, asarUnpack, offline smoke,
+  professional README.
+
+Only mark a step complete after its verification commands pass.
+
+### Step 1 verification log
+
+- `npm run typecheck` — passed (Main/preload/shared and renderer).
+- `npm test` — 2 test files, 11 tests passed.
+- `npm run build` — passed.
+- `npm run rebuild` — source build unavailable (no Visual Studio); Node-API fallback loaded
+  `better-sqlite3` under Electron 45.7.0 with SQLite 3.54.1 and passed.
+- `npm run smoke:main` — passed: `foreign_keys=1`, `journal_mode=wal`, `synchronous=2`,
+  `busy_timeout=5000`, write/read round trip, temp directory removed.
+- Production renderer (CDP) — title, shell text, health IPC, app version `0.1.0`, CSP
+  `connect-src 'none'`, local fonts, database state `closed`, `require`/`process`/`Buffer`
+  undefined, zero console errors.
+- Development renderer (CDP) — loaded from `http://localhost:5173`, dev CSP, health IPC,
+  local fonts, zero console errors.
+
+## 12. Build workflow (every step 2–7)
+
+1. Read `AGENTS.md` and the relevant docs.
+2. Check `git status`; never overwrite uncommitted user work.
+3. Implement only the current step.
+4. Run `npm run typecheck`, `npm test`, `npm run build`; add step-specific checks.
+5. Update `AGENTS.md`, docs and checklist.
+6. Inspect `git diff`/`git status`; exclude DBs, backups and build artifacts.
+7. Commit with Conventional Commits and push to `origin main`.
+8. Report actual command results; never claim a failed or skipped check as passed.
+
+## 13. Known issues / limitations (Step 1)
+
+- No schema migration or tournament database exists yet; Step 4.
+- No pairing or standings code; Steps 2–3.
+- No tournament UI; Step 4+.
+- No projector window; Step 6.
+- No installer/package configuration; Step 7.
+- Visual Studio/C++ build tools are absent on the current development machine, so
+  `npm run rebuild` uses the verified Node-API prebuild fallback. `npm run rebuild:source`
+  remains available after installing the toolchain.
+- `npm audit` reports one high-severity transitive advisory in `@electron/rebuild` →
+  `node-gyp` → `tar` (development/build dependency). Production dependencies report zero
+  vulnerabilities (`npm audit --omit=dev`).
+- Health IPC reports the database as `closed` because Step 1 opens connections only on demand.
+- `npm run smoke:main` creates and deletes a database under the OS temp directory.

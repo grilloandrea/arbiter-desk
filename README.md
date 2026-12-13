@@ -1,0 +1,69 @@
+# ArbiterDesk
+
+Offline-first desktop application for individual and team chess tournaments.
+
+> **Status: Step 1 of 7 — foundations.** The runtime, secure IPC bridge, SQLite connection
+> layer, local font system, testing setup and documentation are in place. Pairing, standings,
+> tournament management, projector and packaging are implemented in later steps.
+
+## Why
+
+Tournament halls often have no reliable Internet connection. ArbiterDesk is designed to run
+entirely from the local machine: no accounts, no cloud, no remote fonts, no telemetry and no
+automatic updates.
+
+## Stack
+
+- Electron + electron-vite + TypeScript strict
+- React 18 + Tailwind CSS + Lucide icons
+- Local fonts: `@fontsource/inter`, `@fontsource/jetbrains-mono`
+- SQLite via `better-sqlite3` in the Main process
+- Vitest for pure engine tests
+- Native PDF printing through Electron in a later step
+
+## Quick start
+
+Requirements: Node.js 22.12+, npm, Git and — for a source rebuild of the native module — the
+platform C++ build tools supported by `@electron/rebuild`.
+
+```bash
+npm install
+npm run rebuild
+npm run dev
+```
+
+## Commands
+
+```bash
+npm run dev            # Electron + Vite development
+npm run typecheck      # strict TypeScript checks
+npm test               # Vitest
+npm run build          # production bundles
+npm run rebuild        # source rebuild when possible; verified N-API fallback
+npm run rebuild:source # force @electron/rebuild (requires C++ build tools)
+npm run rebuild:node   # better-sqlite3 for local Node
+npm run smoke:main     # SQLite smoke test using Electron's ABI
+```
+
+`better-sqlite3` 13 ships ABI-stable Node-API prebuilds. `npm run rebuild` still attempts a
+source rebuild through `@electron/rebuild`, then verifies the prebuilt binary under Electron
+if the C++ toolchain is unavailable. See `docs/testing.md` for the full workflow.
+
+## Architecture and rules
+
+- [`docs/architecture.md`](docs/architecture.md)
+- [`docs/database.md`](docs/database.md)
+- [`docs/rules.md`](docs/rules.md)
+- [`docs/testing.md`](docs/testing.md)
+- [`AGENTS.md`](AGENTS.md)
+
+## Regulatory scope
+
+The project uses two explicit, versioned rulesets:
+
+- `CUSTOM_WEIGHTED_SWISS_V1` — a deterministic weighted Swiss system inspired by FIDE C.04.1,
+  not a certified implementation of FIDE Dutch C.04.3.
+- `SIMPLIFIED_C07_V1` — the requested subset of FIDE C.07 tie-breaks with custom unplayed-round
+  handling, not the complete FIDE C.07 2026 regulation.
+
+No code or asset from Vega/VegaTeam is used. ArbiterDesk is an independent project.

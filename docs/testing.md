@@ -1,0 +1,159 @@
+# Testing Strategy
+
+## 1. Layers
+
+| Layer | Tool | Scope |
+|---|---|---|
+| Unit | Vitest | Pure shared utilities, pairing, standings, tie-breaks |
+| Property | Vitest + fast-check (Step 2) | Matching invariants, determinism, colour constraints |
+| Integration | Vitest + temporary SQLite files | Repositories, migrations, rollback, backup/restore |
+| Native smoke | Electron as Node | `better-sqlite3` ABI, pragmas, file persistence |
+| UI/manual | Electron | Window launch, IPC health check, projector, PDF |
+| Packaged smoke | Installed app (Step 7) | Offline startup, persistence, export, restore |
+
+Step 1 implements the first layer plus the native and manual UI smoke checks. Property and
+database-backed integration tests begin in Steps 2 and 4.
+
+## 2. Commands
+
+```bash
+npm run typecheck      # strict TypeScript, Main/preload/shared and renderer
+npm test               # Vitest run
+npm run test:watch     # Vitest watch mode
+npm run build          # electron-vite production bundles
+npm run rebuild        # best-effort source rebuild + verified N-API fallback
+npm run rebuild:source # force @electron/rebuild (requires C++ build tools)
+npm run rebuild:node   # rebuild better-sqlite3 for the local Node ABI
+npm run smoke:main     # Electron-ABI SQLite smoke test in the OS temp dir
+```
+
+## 3. Native module ABI
+
+`better-sqlite3` is a native module. Historically it had to be rebuilt for Electron's
+Node ABI. Version 13 ships Node-API prebuilds, which are ABI-stable across Node and Electron.
+The project supports both paths:
+
+- `npm run rebuild` attempts a source build through `@electron/rebuild`.
+- If the machine lacks Visual Studio/C++ build tools, it verifies the shipped Node-API
+  prebuild by loading `better-sqlite3` inside the Electron binary.
+- If that verification succeeds, the command exits successfully and explains that the
+  prebuild is already compatible.
+- `npm run rebuild:source` forces a source rebuild and fails if the toolchain is missing.
+- `npm run rebuild:node` rebuilds for the system Node runtime.
+
+The standard application flow is:
+
+1. `npm install`
+2. `npm run rebuild` — source rebuild when possible, otherwise verified N-API prebuild.
+3. `npm run dev` or `npm run build && npm start`.
+
+If a Node-hosted integration test needs to open a database directly after a source rebuild
+for Electron:
+
+```bash
+npm run rebuild:node
+npm test
+npm run rebuild
+```
+
+The current Step 1 Vitest suite is deliberately pure and does not load `better-sqlite3`, so it
+works regardless of which ABI is currently installed.
+
+`npm run smoke:main` avoids the mismatch entirely:
+
+1. It bundles `src/main/db/connection.ts` with esbuild.
+2. It launches the Electron binary with `ELECTRON_RUN_AS_NODE=1`.
+3. The native module therefore loads with Electron's ABI.
+4. It creates a database in `os.tmpdir()`, verifies the pragmas, writes and reads a row, then
+   deletes the temporary directory.
+
+## 4. Current test coverage
+
+### `tests/unit/points.test.ts`
+
+- converts canonical scores to half-point integers;
+- rejects non-half-point, negative, NaN and infinite values;
+- round-trips without floating-point drift;
+- rejects non-integer sums;
+- formats scores with Italian decimal separators.
+
+### `tests/unit/networkPolicy.test.ts`
+
+- production denies all HTTP(S)/WebSocket requests;
+- development allows only the exact Vite host;
+- lookalike hosts and other ports are denied;
+- malformed URLs are denied;
+- non-network schemes are not treated as remote requests.
+
+## 5. Smoke test guarantee
+
+`npm run smoke:main` must:
+
+- load the actual connection module, not a duplicated copy of the pragmas;
+- confirm `foreign_keys = 1`;
+- confirm `journal_mode = wal`;
+- confirm `synchronous = 2` (FULL);
+- confirm `busy_timeout = 5000`;
+- create a table, insert a row and read it back;
+- remove its temporary directory even on failure.
+
+It must not create `.db`, `.db-wal`, `.db-shm` or `backups/` inside the repository.
+
+## 6. Future test matrix
+
+Step 2 (pairing):
+
+- official Berger golden fixtures for 3–8 and larger fields;
+- no rematch, maximum coverage, deterministic output;
+- brute-force oracle comparison for small weighted matchings;
+- BYE eligibility exhaustion;
+- colour constraints with solvable and unsolvable brackets;
+- team boards `B = 1, 2, 4, 7, 20`;
+- roster order with reserves and vacancies.
+
+Step 3 (standings):
+
+- independent numeric fixtures for BH, BH-C1, SB, GP, DE, WIN, BWG;
+- virtual opponents for every unplayed-round type;
+- retroactive result correction cascading through later rounds;
+- `3-1-0` scoring and team `EMGSB`;
+- stable ex aequo handling without hidden TPN criteria.
+
+Step 4 (persistence):
+
+- migration from an empty database;
+- foreign keys and unique constraints;
+- transaction rollback on import errors;
+- backup verification and restore;
+- JSON export/import round trip.
+
+Step 5 (workflow):
+
+- draft generation, manual edits, publication, results, reopening;
+- snapshot failure aborts mutation;
+- stale future-round detection;
+- keyboard result entry and focus progression.
+
+Step 6 (projector/print):
+
+- read-only IPC rejection for projector window;
+- snapshot refresh after missed events;
+- PDF signature and page structure checks;
+- long names, many participants and high board counts.
+
+Step 7 (release):
+
+- installed/packaged app starts with network disabled;
+- native module loads from `asarUnpack`;
+- database persists after restart;
+- all PDF exports and backups work offline.
+
+## 7. Manual acceptance checklist (Step 1)
+
+- `npm run dev` opens a window titled `ArbiterDesk`.
+- The shell shows “ArbiterDesk — Setup completato”.
+- Health values populate without an error.
+- Database state reads `chiuso` at startup.
+- No request to a remote host appears in Chromium logs.
+- Fonts render as Inter and JetBrains Mono, including tabular numerals.
+- Closing the window quits the application on Windows.

@@ -1,0 +1,45 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    @apply bg-surface-950 font-sans text-slate-100 antialiased;
+    background-image:
+      radial-gradient(circle at 16% -10%, rgba(16, 185, 129, 0.12), transparent 34rem),
+      radial-gradient(circle at 94% 12%, rgba(56, 189, 248, 0.08), transparent 28rem);
+    background-attachment: fixed;
+  }
+
+  ::selection {
+    background: rgba(52, 211, 153, 0.28);
+    color: #ffffff;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgba(52, 211, 153, 0.85);
+    outline-offset: 3px;
+  }
+}
+
+@layer utilities {
+  .numeric {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum' 1;
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+}
