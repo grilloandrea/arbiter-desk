@@ -6,14 +6,15 @@
 |---|---|---|
 | Unit | Vitest | Pure shared utilities, pairing, standings, tie-breaks |
 | Property | Vitest + fast-check (Steps 2–3) | Matching/standings invariants, determinism, colour constraints |
-| Integration | Vitest + temporary SQLite files | Repositories, migrations, rollback, backup/restore |
+| Integration | Vitest + temporary SQLite files | Repositories, migrations, rollback, backups, import/export |
 | Native smoke | Electron as Node | `better-sqlite3` ABI, pragmas, file persistence |
 | UI/manual | Electron | Window launch, IPC health check, projector, PDF |
 | Packaged smoke | Installed app (Step 7) | Offline startup, persistence, export, restore |
 
 Step 1 implements the first layer plus the native and manual UI smoke checks. Step 2 adds
 pure unit and property tests for the pairing engine. Step 3 adds pure unit and property tests
-for standings and tie-breaks. Database-backed integration tests begin in Step 4.
+for standings and tie-breaks. Step 4 adds integration tests on temporary SQLite files plus the
+typed IPC validation and sender-role checks. UI/projector checks remain manual or CDP-assisted.
 
 ## 2. Commands
 
@@ -57,9 +58,11 @@ npm test
 npm run rebuild
 ```
 
-The current Vitest suite is deliberately pure and does not load `better-sqlite3`, so it
-works regardless of which ABI is currently installed. The Step 2 pairing engine is fully
-covered by Node-hosted Vitest tests.
+The current Vitest suite loads `better-sqlite3` in the integration layer. The shipped Node-API
+prebuild is ABI-stable, so Node-hosted tests work without a source rebuild. If a source build
+is installed for one runtime, run `npm run rebuild:node` before tests and `npm run rebuild`
+afterwards for Electron. The current machine lacks the VC++ toolset, so the verified prebuild
+path is used.
 
 `npm run smoke:main` avoids the mismatch entirely:
 
@@ -126,6 +129,24 @@ covered by Node-hosted Vitest tests.
   independence, exact integer values, BH-C1 ≤ BH, competition ranks, ex-aequo consistency and
   half-point round trips.
 
+### Persistence and service tests (Step 4)
+
+- `migration.test.ts`: schema tables/indexes, `schema_migrations`, `user_version`, pragmas,
+  unique/foreign-key constraints, revision/audit rollback.
+- `tournamentService.test.ts`: create/settings/status transitions, audit trail, preferences,
+  events after commit, no event on failure, close/reopen recent.
+- `playersTeams.test.ts`: individual TPN assignment, full player fields, duplicate TPN, roster
+  order, average Elo from first B active players, transfer confirmation/snapshot, TPN lock,
+  game-history deletion block, team deletion block.
+- `backupPortability.test.ts`: online backup/list/quick_check, manual rotation limited to app
+  files, restore, DB export/import, JSON export/import and malformed JSON rejection.
+- `import.test.ts`: Italian and English CSV headers, XLSX values, invalid rows, SKIP/UPDATE/
+  CREATE duplicate strategies, all-invalid no-op.
+- `trustedSenders.test.ts` and `ipcValidation.test.ts`: ADMIN/PROJECTOR roles, DTO checks,
+  tie-break validation and plain-file-name restrictions.
+- All integration tests create their databases under `os.tmpdir()` and remove them afterwards;
+  nothing is written inside the repository.
+
 ## 5. Smoke test guarantee
 
 `npm run smoke:main` must:
@@ -161,13 +182,15 @@ Step 3 (standings) — implemented:
 - odd `boardsPerTeam` and `PAIRING_BYE` at `B / 2` game points;
 - stable ex aequo handling without hidden TPN criteria.
 
-Step 4 (persistence):
+Step 4 (persistence) — implemented:
 
-- migration from an empty database;
-- foreign keys and unique constraints;
-- transaction rollback on import errors;
-- backup verification and restore;
-- JSON export/import round trip.
+- migration from an empty database and schema verification;
+- foreign keys, unique constraints and rollback of data/revision/audit;
+- tournament/session/repository services on temporary databases;
+- backup verification, rotation and restore;
+- DB and JSON export/import round trips and malformed JSON rejection;
+- CSV/XLSX header mapping, invalid rows and duplicate strategies;
+- sender-role and DTO validation with ADMIN/PROJECTOR roles.
 
 Step 5 (workflow):
 
@@ -223,3 +246,21 @@ npm run build
 Expected at the time of writing: **15 test files, 143 tests passed**. The suite adds the
 standings unit fixtures, validation matrix and fast-check invariants. The standings engine is
 pure, so these tests do not require Electron or a native module rebuild.
+
+## 10. Step 4 acceptance
+
+```bash
+npm run typecheck
+npm test
+npm run build
+npm run rebuild
+npm run smoke:main
+```
+
+Expected at the time of writing: **22 test files, 173 tests passed**. The integration layer
+creates every database under `os.tmpdir()` and deletes it. `npm run rebuild:node` cannot compile
+from source on the current machine (no VC++ toolset) but the Node-API prebuild loads under both
+Node 22 and Electron 45; `npm run rebuild` verifies the Electron path, and `npm run smoke:main`
+checks the actual pragmas and a write/read round trip. Runtime UI verification is performed by
+launching the built Electron app with CDP and checking the preload API, CSP, local assets and
+zero remote requests.

@@ -1,17 +1,82 @@
-import { app, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import type { WebContents } from 'electron'
-import { databaseManager } from '../db/connection'
 import { IPC_CHANNELS, type HealthInfo } from '../../shared/ipc'
+import type { IpcResponse, TournamentUpdatedEvent } from '../../shared/domain'
+import { toIpcError } from '../errors'
+import { broadcastTournamentUpdated } from './broadcast'
+import {
+  validateBackupInput,
+  validateFileName,
+  validateId,
+  validateImportCommit,
+  validatePlayerCreate,
+  validatePlayerUpdate,
+  validateReorder,
+  validateStatus,
+  validateTeamCreate,
+  validateTeamUpdate,
+  validateTournamentSettings,
+  validateTransfer
+} from './validation'
+import { DialogService } from '../services/dialogService'
+import { ImportService } from '../services/importService'
+import { PlayerService } from '../services/playerService'
+import { PreferencesService } from '../services/preferencesService'
+import { TeamService } from '../services/teamService'
+import { TournamentService } from '../services/tournamentService'
+import { TournamentSession } from '../services/tournamentSession'
 
-type SenderValidator = (sender: WebContents) => boolean
+type SenderGuard = (sender: WebContents) => boolean
 
-export function registerIpcRouter(isTrustedSender: SenderValidator): void {
-  ipcMain.handle(IPC_CHANNELS.health, (event): HealthInfo => {
-    if (!isTrustedSender(event.sender)) {
+async function respond<T>(task: () => Promise<T> | T): Promise<IpcResponse<T>> {
+  try {
+    return { ok: true, data: await task() }
+  } catch (error) {
+    return { ok: false, error: toIpcError(error) }
+  }
+}
+
+function parentWindow(sender: WebContents): BrowserWindow | null {
+  return BrowserWindow.fromWebContents(sender)
+}
+
+export function registerIpcRouter(
+  isTrusted: SenderGuard,
+  isAdmin: SenderGuard
+): void {
+  const session = new TournamentSession()
+  const preferences = new PreferencesService(app.getPath('userData'))
+  const dialogs = new DialogService(preferences)
+  const broadcast = (event: TournamentUpdatedEvent): void => {
+    broadcastTournamentUpdated(event)
+  }
+  const tournaments = new TournamentService(
+    session,
+    preferences,
+    broadcast,
+    app.getVersion()
+  )
+  const players = new PlayerService(session, broadcast)
+  const teams = new TeamService(session, broadcast)
+  const imports = new ImportService(session, broadcast)
+
+  const trusted = (sender: WebContents): void => {
+    if (!isTrusted(sender)) {
       throw new Error('Rejected IPC call from an untrusted window')
     }
+  }
 
-    const database = databaseManager.status
+  const admin = (sender: WebContents): void => {
+    trusted(sender)
+
+    if (!isAdmin(sender)) {
+      throw new Error('Rejected mutating IPC call from a read-only window')
+    }
+  }
+
+  ipcMain.handle(IPC_CHANNELS.health, (event): HealthInfo => {
+    trusted(event.sender)
+    const database = session.status
 
     return {
       appVersion: app.getVersion(),
@@ -26,4 +91,267 @@ export function registerIpcRouter(isTrustedSender: SenderValidator): void {
       }
     }
   })
+
+  ipcMain.handle(IPC_CHANNELS.preferencesGet, (event) =>
+    respond(() => {
+      trusted(event.sender)
+      return preferences.get()
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.tournamentCreate, (event, settingsValue: unknown) =>
+    respond(async () => {
+      admin(event.sender)
+      const settings = validateTournamentSettings(settingsValue)
+      const target = await dialogs.chooseNewTournament(
+        parentWindow(event.sender),
+        settings.name
+      )
+
+      return target === null ? null : tournaments.create(settings, target)
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.tournamentOpenDialog, (event) =>
+    respond(async () => {
+      admin(event.sender)
+      const target = await dialogs.chooseTournament(parentWindow(event.sender))
+      return target === null ? null : tournaments.open(target)
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.tournamentOpenRecent, (event, recentId: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return tournaments.openRecent(validateId(recentId, 'recentId'))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.tournamentReadSettings, (event, recentId: unknown) =>
+    respond(() => {
+      trusted(event.sender)
+      return tournaments.readSettings(validateId(recentId, 'recentId'))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.tournamentClose, (event) =>
+    respond(async () => {
+      admin(event.sender)
+      return { closed: await tournaments.close() }
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.tournamentGetSnapshot, (event) =>
+    respond(() => {
+      trusted(event.sender)
+      return tournaments.getSnapshot()
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.tournamentUpdateSettings, (event, settingsValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return tournaments.updateSettings(validateTournamentSettings(settingsValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.tournamentSetStatus, (event, statusValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return tournaments.setStatus(validateStatus(statusValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.playerCreate, (event, draftValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return players.create(validatePlayerCreate(draftValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.playerUpdate, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return players.update(validatePlayerUpdate(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.playerDelete, (event, playerId: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return players.delete(validateId(playerId, 'playerId'))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.playerReorder, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return players.reorder(validateReorder(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.playerTransfer, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return players.transfer(validateTransfer(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.teamCreate, (event, draftValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return teams.create(validateTeamCreate(draftValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.teamUpdate, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return teams.update(validateTeamUpdate(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.teamDelete, (event, teamId: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return teams.delete(validateId(teamId, 'teamId'))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.teamReorder, (event, orderedIds: unknown) =>
+    respond(() => {
+      admin(event.sender)
+
+      if (!Array.isArray(orderedIds)) {
+        throw new Error('orderedIds must be an array')
+      }
+
+      return teams.reorder(orderedIds.map((id) => validateId(id, 'teamId')))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.importAnalyze, (event) =>
+    respond(async () => {
+      admin(event.sender)
+      const path = await dialogs.chooseImportFile(parentWindow(event.sender))
+      return path === null ? null : imports.analyze(path)
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.importCommit, (event, requestValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return imports.commit(validateImportCommit(requestValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.backupCreate, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return tournaments.createBackup(validateBackupInput(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.backupList, (event) =>
+    respond(() => {
+      trusted(event.sender)
+      return tournaments.listBackups()
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.backupRestore, (event, fileNameValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return tournaments.restoreBackup(validateFileName(fileNameValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.exportDatabase, (event) =>
+    respond(async () => {
+      admin(event.sender)
+      const snapshot = await tournaments.getSnapshot()
+
+      if (snapshot === null) {
+        return null
+      }
+
+      const target = await dialogs.chooseDatabaseExport(
+        parentWindow(event.sender),
+        snapshot.tournament.name
+      )
+
+      if (target === null) {
+        return null
+      }
+
+      return { filePath: await tournaments.exportDatabase(target) }
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.importDatabase, (event) =>
+    respond(async () => {
+      admin(event.sender)
+      const source = await dialogs.chooseDatabaseImport(parentWindow(event.sender))
+
+      if (source === null) {
+        return null
+      }
+
+      const destination = await dialogs.chooseDatabaseDestination(
+        parentWindow(event.sender),
+        source
+      )
+
+      if (destination === null) {
+        return null
+      }
+
+      return tournaments.importDatabase(source, destination)
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.exportJson, (event) =>
+    respond(async () => {
+      admin(event.sender)
+      const snapshot = await tournaments.getSnapshot()
+
+      if (snapshot === null) {
+        return null
+      }
+
+      const target = await dialogs.chooseJsonExport(
+        parentWindow(event.sender),
+        snapshot.tournament.name
+      )
+
+      if (target === null) {
+        return null
+      }
+
+      return { filePath: await tournaments.exportJson(target) }
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.importJson, (event) =>
+    respond(async () => {
+      admin(event.sender)
+      const source = await dialogs.chooseJsonImport(parentWindow(event.sender))
+
+      if (source === null) {
+        return null
+      }
+
+      const snapshot = await tournaments.getSnapshot()
+      const destination = await dialogs.chooseDatabaseExport(
+        parentWindow(event.sender),
+        snapshot?.tournament.name ?? 'torneo-importato'
+      )
+
+      if (destination === null) {
+        return null
+      }
+
+      return tournaments.importJson(source, destination)
+    })
+  )
 }

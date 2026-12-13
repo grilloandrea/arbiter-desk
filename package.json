@@ -27,14 +27,17 @@
     "better-sqlite3": "13.2.0",
     "edmonds-blossom": "1.0.0",
     "lucide-react": "1.91.0",
+    "papaparse": "5.7.1",
     "react": "18.3.1",
-    "react-dom": "18.3.1"
+    "react-dom": "18.3.1",
+    "xlsx": "0.18.5"
   },
   "devDependencies": {
     "@electron/rebuild": "4.2.1",
     "@types/better-sqlite3": "9.6.0",
     "@types/edmonds-blossom": "1.0.4",
     "@types/node": "22.20.8",
+    "@types/papaparse": "5.5.3",
     "@types/react": "18.3.32",
     "@types/react-dom": "18.3.7",
     "@vitejs/plugin-react": "5.2.0",

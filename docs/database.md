@@ -10,7 +10,7 @@
 - Backups are written next to the database in a `backups/` directory and are excluded from
   Git.
 
-## 2. Implemented connection settings (Step 1)
+## 2. Implemented connection settings
 
 `src/main/db/connection.ts` opens a database with:
 
@@ -25,8 +25,8 @@ PRAGMA busy_timeout = 5000;
 an error is thrown if SQLite does not confirm WAL mode.
 
 `DatabaseManager` owns at most one connection and exposes `open`, `requireConnection`,
-`close` and `status`. It is a foundation only: no schema migration or tournament database is
-created during Step 1.
+`close`, `filePath` and `status`. `TournamentSession` wraps it with a single-writer
+`CommandQueue`, migrations, repositories and the mutation/revision/audit contract.
 
 ## 3. Conventions
 
@@ -56,10 +56,10 @@ Half-point mapping:
 | 2.0 | 4 |
 | 3.0 | 6 |
 
-## 4. Target schema v1
+## 4. Schema v1
 
-The migration is scheduled for Step 4. The schema below is the fixed contract for the
-engine and the UI.
+The migration is implemented in `src/main/db/migrations/v1.ts`. The schema below is the fixed
+contract for the engine, repositories and UI.
 
 ### `schema_migrations`
 
@@ -249,29 +249,92 @@ Arbitration warnings are non-blocking. Structural corruption errors remain block
 - Migrations are embedded TypeScript modules bundled into Main, never files discovered by a
   runtime path inside `asar`.
 - `PRAGMA user_version` and `schema_migrations` track applied versions.
-- Migration `v1` will create the complete schema above in Step 4.
+- Migration `v1` creates the complete schema above and all indexes.
+- Each migration runs in its own transaction. A failure leaves the previous version intact.
+- Opening an existing file runs pending migrations before any repository access.
+- An unknown/newer migration version aborts opening the file instead of silently downgrading.
 - Applied migrations are never edited; corrections require a new migration.
 
-## 7. Backup policy (planned Step 4, mandatory before generation)
+## 6.1 Repositories and session
+
+- `src/main/db/repositories` contains prepared-statement repositories for tournament, team,
+  player, audit and round reads.
+- `TournamentSession` owns the connection and serialises every operation through
+  `CommandQueue`.
+- Every mutation runs in one `better-sqlite3` transaction, increments
+  `tournaments.revision`, updates `updated_at`, appends `audit_log`, then commits.
+- No mutation broadcasts before commit. A thrown task rolls back data, revision and audit.
+- `team.average_elo` is recalculated from the first `boards_per_team` active players in
+  `roster_order`, using FIDE Elo when non-zero and FSI Elo otherwise. The exact `sum` and
+  `count` are stored for deterministic comparison.
+- Individual `players.tpn` and team `players.roster_order` can be reordered before round 1 is
+  published. After that the order is locked.
+- A transfer between teams after the tournament starts requires explicit confirmation, a
+  verified snapshot and an audit entry. Deleting a player with recorded games or a team with
+  players/matches is rejected.
+
+## 6.2 Application preferences
+
+`userData/preferences.json` stores recent tournaments (opaque recent ids and display paths),
+last open/export/import directories and is written with a temporary file plus atomic rename.
+It is never part of a tournament database and never leaves the machine.
+
+## 7. Backup policy (implemented in Step 4)
 
 WAL mode means copying only the `.db` file can miss committed pages still present in the WAL.
-Every snapshot must therefore use SQLite's Online Backup API:
+Every snapshot therefore uses SQLite's Online Backup API:
 
 1. Serialise the operation through the single-writer queue.
 2. Create `backups/` next to the tournament database.
-3. Call `await database.backup(temporaryPath)`.
+3. Call `database.backup(temporaryPath)`.
 4. Open the backup read-only and run `PRAGMA quick_check`.
-5. Atomically rename the temporary file to a timestamped, reason-tagged name.
-6. Only after a verified snapshot start the mutation.
-7. Abort the mutation if the snapshot fails.
+5. Atomically rename the temporary file to a timestamped, reason-tagged name containing the
+   tournament name, UTC timestamp, reason and optional round number.
+6. Delete temporary sidecars and rotate only `arbiterdesk-*.db` files created by the app.
+7. Only after a verified snapshot start the mutation.
+8. Abort the mutation if the snapshot fails.
 
 Mandatory snapshots: round generation/regeneration, mass import, retroactive result changes,
-backup restore and destructive operations.
+backup restore, database/JSON import and destructive deletion. `TournamentSession.snapshot()`
+is the hook reserved for Step 5 round generation and retroactive corrections.
+
+`backupService` never deletes unrelated files in `backups/`. A filename must match
+`arbiterdesk-*.db`; path traversal is rejected.
+
+Restore sequence: verify candidate `quick_check` and tournament id, snapshot the current file,
+close the connection, copy to a temporary file, verify again, remove the destination and its
+WAL/SHM sidecars, atomically rename, reopen and run migrations. The restore is audited and
+broadcast with scope `RESTORE`.
 
 ## 8. Portability
 
-- `.db` export uses the Online Backup API.
-- `.json` export is a versioned document containing format, schema version, rulesets,
-  entities and raw `_x2` values.
-- JSON import validates everything and writes into a new database before it is opened.
+- `.db` export uses the Online Backup API, not a raw copy, and passes `quick_check`.
+- `.json` export is a versioned document:
+  `format = arbiterdesk-tournament`, `schemaVersion = 1`, `exportedAt`, `appVersion`,
+  `rulesets`, and the raw rows of `tournaments`, `teams`, `players`, `rounds`, `matches`,
+  `games`, `pairing_warnings` and `audit_log`. All score values remain raw `_x2`.
+- JSON import validates format, schema version, table names, column types, JSON fields,
+  supported rulesets and referential integrity before writing.
+- JSON import writes into a temporary database, runs `quick_check`, then atomically replaces
+  the destination. It uses one transaction and never leaves a half-imported file.
+- Database import verifies the candidate, snapshots the current session, closes it, copies and
+  verifies the destination, reopens and broadcasts.
 - File writes use a temporary file plus atomic rename.
+
+## 9. CSV/XLSX import
+
+- `papaparse` parses CSV locally; `xlsx` reads the first XLSX/XLS sheet with formulas,
+  styles, HTML and VBA disabled. No macro or formula is executed.
+- The header row is analysed and mapped to Italian/English aliases for name, surname, team,
+  club, TPN, roster order, title, gender, birth year, Elo FIDE/FSI, federation, FIDE id and
+  active flag.
+- The Main process keeps the parsed rows under an opaque token; the renderer receives headers,
+  a sample preview and the suggested mapping. It never receives a filesystem path it can use.
+- Duplicate strategy is explicit before commit: `SKIP`, `UPDATE` or `CREATE`.
+- The import is one transaction. Row validation errors are reported without partial hidden
+  writes; valid rows can be committed together, while an all-invalid file leaves revision,
+  audit and data untouched.
+- A verified snapshot is created before a non-empty mass import.
+- Teams are created or updated from a `teamName` column; players receive the next roster order
+  or TPN when the file omits it. Team Elo averages are recalculated at the end of the
+  transaction.

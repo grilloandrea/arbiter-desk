@@ -11,9 +11,10 @@ VegaTeam, and must not use their proprietary code or assets.
 
 Repository: `arbiter-desk`
 
-Current status: **Step 3 complete.** The pure pairing engine and the standings/tie-break engine
-are implemented and tested. Tournament CRUD, the operational UI, projector and packaging
-remain intentionally unimplemented.
+Current status: **Step 4 complete.** The pure pairing and standings engines, SQLite migration,
+Main services, secure IPC, dashboard, roster/team management, CSV/XLSX import, backups and
+portability are implemented and tested. Round manager, projector and packaging remain
+intentionally unimplemented.
 
 ## 2. Non-negotiable constraints
 
@@ -44,6 +45,8 @@ remain intentionally unimplemented.
 - Vitest `4.1.12`
 - `fast-check` `4.5.0`
 - `edmonds-blossom` `1.0.0` + `@types/edmonds-blossom` `1.0.4`
+- `papaparse` `5.7.1` + `@types/papaparse` `5.5.3`
+- `xlsx` `0.18.5`
 
 Versions are pinned exactly. `package-lock.json` is committed and must not be ignored.
 
@@ -66,32 +69,40 @@ Current implementation:
 - `src/main/windows/mainWindow.ts` — secure `BrowserWindow`.
 - `src/main/security/hardenSession.ts` — denies remote network, permissions, downloads.
 - `src/main/security/networkPolicy.ts` — pure allow/deny policy with tests.
-- `src/main/security/trustedSenders.ts` — IPC sender allowlist.
-- `src/main/ipc/router.ts` — health IPC only.
+- `src/main/security/trustedSenders.ts` — IPC sender allowlist with ADMIN/PROJECTOR roles.
+- `src/main/ipc/router.ts` — typed IPC handlers, DTO validation and native dialogs.
+- `src/main/ipc/broadcast.ts` — post-commit `tournament:updated` fan-out.
 - `src/main/db/connection.ts` — SQLite factory, pragmas and `DatabaseManager`.
-- `src/preload/index.ts` — typed `window.arbiterDesk.getHealth()`.
-- `src/renderer` — minimal React shell; no business logic.
-- `src/shared` — IPC types and `_x2` score helpers.
+- `src/main/db/migrations/v1.ts` + `migrate.ts` — complete schema v1 migration runner.
+- `src/main/db/repositories` — prepared-statement tournament, team, player, audit and round
+  reads.
+- `src/main/services` — session/command queue, tournament, player, team, preferences, dialogs,
+  import, backup/restore and JSON portability.
+- `src/preload/index.ts` — typed `window.arbiterDesk` bridge.
+- `src/renderer/src/features` — admin dashboard, tournament form, players/teams CRUD,
+  import wizard, backups and portability UI.
+- `src/shared` — IPC/domain types and `_x2` score helpers.
 - `src/core/pairing` — pure ranking, availability/BYE, colours, weighted Swiss, Berger and
   team-board helpers.
 - `src/core/standings` — pure scoring, encounter ledger, BH/BH-C1/SB/GP/DE/WIN/BWG, group
   partitioning and deterministic traces.
 - `src/core/utils` — deterministic compare helpers and Mulberry32 seeded PRNG.
 
-Planned architecture:
+Implemented and remaining architecture:
 
 - Main owns a single-writer command queue and one open tournament connection.
 - Every mutation runs in a transaction, increments `tournaments.revision`, appends
   `audit_log`, commits, then broadcasts `tournament:updated` to all windows.
-- The projector is a separate window with read-only preload; Main rejects mutations from it.
-- Pairing runs in a worker thread on a plain snapshot to avoid blocking the UI.
+- The projector is planned as a separate window with read-only preload; Main rejects mutations
+  from a non-ADMIN role.
+- Pairing and standings will run in a worker thread on a plain snapshot to avoid blocking the UI.
 - Engine modules live under `src/core/pairing` and `src/core/standings`, with no Electron,
   filesystem or SQLite imports.
 
 ## 5. Folder structure
 
 ```text
-docs/                 architecture, database, rules, testing
+docs/                 architecture, database, ipc, rules, testing
 scripts/              smoke-main.mjs, smoke-worker.cjs, rebuild-native.mjs, verify-native.cjs
 src/
   core/
@@ -101,19 +112,19 @@ src/
     types.ts          pure engine contracts
     index.ts          public engine exports
   main/
-    db/               SQLite connection and future repositories/migrations
-    ipc/              IPC router
-    security/         network, session and sender hardening
-    services/         planned Step 4+
+    db/               connection, migrations, mappers, repositories
+    ipc/              router, DTO validation, post-commit broadcast
+    security/         network, session, sender roles
+    services/         session/queue, tournament, player, team, import, backup, JSON, dialogs
     windows/          window factories
     workers/          planned Step 5 worker wiring
-  preload/            contextBridge API
-  renderer/           React admin shell; projector entry planned Step 6
-  shared/             IPC types, half-point helpers
+  preload/            typed contextBridge API
+  renderer/           React admin dashboard and workspace; projector planned Step 6
+  shared/             IPC/domain types, half-point helpers
 tests/
   unit/               pure Vitest tests
-  property/           fast-check pairing and standings invariants
-  integration/        planned Step 4
+  property/           fast-check pairing/standings invariants
+  integration/        migrations, repositories, services, import, backup, portability
 AGENTS.md
 electron.vite.config.ts
 vitest.config.ts
@@ -148,7 +159,7 @@ ABI rule:
 - `npm run smoke:main` bundles the real connection module and runs it through the Electron
   binary with `ELECTRON_RUN_AS_NODE=1`, so it always uses the Electron ABI.
 
-## 7. SQLite schema v1 (target; migration in Step 4)
+## 7. SQLite schema v1 (implemented in `src/main/db/migrations/v1.ts`)
 
 Conventions: IDs `TEXT` UUID, timestamps `TEXT` ISO-8601 UTC, booleans `INTEGER` 0/1, JSON
 `TEXT`, scores `INTEGER` `_x2`. `PRAGMA foreign_keys = ON`, `journal_mode = WAL`,
@@ -302,6 +313,14 @@ Indexes: `teams(tournament_id, tpn)`, `teams(tournament_id, is_withdrawn)`,
 `matches(black_entity_id)`, `games(match_id)`, `games(white_player_id)`,
 `games(black_player_id)`, `pairing_warnings(round_id)`, `audit_log(tournament_id, revision)`.
 
+Migration runner: embedded `v1`, `schema_migrations` row, `PRAGMA user_version = 1`, per-migration
+transaction and schema verification. Opening a file applies pending migrations and rejects an
+unknown newer version.
+
+Session contract: one connection, one `CommandQueue`, one logical tournament row per file.
+Every mutation increments `tournaments.revision`, updates `updated_at`, appends `audit_log` and
+commits before broadcast. A failed task rolls back data, revision and audit.
+
 ## 8. Scores and rulesets
 
 Scores are integer half-points:
@@ -417,6 +436,33 @@ point; WIN and BWG are plain counts. No floating-point value is accumulated.
   counts, over-the-board stats, every encounter and every configured tie-break value with
   element-level contributions.
 
+### Tournament lifecycle and roster
+
+- `SETUP` allows configuration, roster and TPN/roster reordering. Activation requires at least
+  two individual players or two team teams.
+- Configuration is locked after activation; player/team corrections remain audited.
+- TPN and roster order are locked once round 1 is published.
+- Team average Elo uses the first `boards_per_team` active players by `roster_order`, FIDE Elo
+  then FSI fallback; exact sum/count are stored.
+- Transfers after start require explicit confirmation, a verified snapshot and audit. Player
+  deletion is blocked when games reference the player; team deletion is blocked while a roster
+  or match history exists.
+- Deleting a player or team takes a destructive-operation snapshot first.
+
+### Import and portability
+
+- CSV/XLSX parsing is local; XLSX formulas/macros/VBA are never executed.
+- Header aliases cover Italian/English names, team, club, TPN, roster, title, gender, birth
+  year, Elo FIDE/FSI, federation, FIDE id and active flag.
+- Duplicate strategy is selected before commit: `SKIP`, `UPDATE`, `CREATE`.
+- Mass import and all JSON/database imports take a verified snapshot first.
+- Import is one transaction; row errors are visible and valid rows can commit together, while
+  an all-invalid file leaves revision/data/audit untouched.
+- `.db` export/import uses Online Backup plus `quick_check`; JSON export/import is versioned and
+  validated, including referential integrity and raw `_x2` values.
+- Restore verifies the candidate and tournament id, snapshots the current file, closes,
+  replaces atomically, reopens and broadcasts `RESTORE`.
+
 ### Snapshots and reopening
 
 - Snapshot before round generation/regeneration, mass import, retroactive result correction,
@@ -434,9 +480,16 @@ point; WIN and BWG are plain counts. No floating-point value is accumulated.
 - Production blocks all HTTP(S)/WebSocket traffic; development allows only the exact Vite
   host.
 - Production CSP: `connect-src 'none'`, no objects, frames or forms.
-- IPC handlers validate sender identity.
-- Projector will use a read-only preload and be rejected for mutations.
-- All responses carry a revision; renderers ignore stale responses.
+- IPC handlers validate sender identity and role. Mutating channels require `ADMIN`; a future
+  projector is `PROJECTOR` and read-only.
+- Every new handler validates its DTO in Main before calling a service.
+- The renderer never receives `ipcRenderer`, SQL, a database handle or an arbitrary path.
+- Files are selected and written through native dialogs in Main. `openRecent` accepts an opaque
+  recent id from `userData/preferences.json`, never a path from the renderer.
+- `tournament:updated` carries `tournamentId`, `revision`, `scope`, `reason` and optional
+  `roundNumber`; it is sent only after commit to every trusted window.
+- The renderer invalidates and re-reads `tournament:getSnapshot` and `preferences:get`.
+- All responses carry a revision where relevant; renderers ignore stale responses.
 - Broadcast `tournament:updated` only after commit.
 
 ## 11. Step checklist
@@ -447,7 +500,7 @@ point; WIN and BWG are plain counts. No floating-point value is accumulated.
   team helpers, Vitest.
 - [x] **Step 3 — Standings and tie-breaks:** live/final standings, BH-C1, BH, SB, GP, DE,
   WIN, BWG, cascade recalculation, Vitest.
-- [ ] **Step 4 — Dashboard/roster/import/backup:** tournament CRUD, unlimited players/teams,
+- [x] **Step 4 - Dashboard/roster/import/backup:** tournament CRUD, unlimited players/teams,
   CSV/XLSX import, snapshots and JSON/DB portability.
 - [ ] **Step 5 — Round manager:** editable drafts, warnings, colour inversion, team lineups,
   keyboard results, reopening.
@@ -505,6 +558,30 @@ Only mark a step complete after its verification commands pass.
   changes display position but not rank.
 - `npm run build` — passed (standings core is pure and not yet bundled into the app).
 
+### Step 4 verification log
+
+- `npm run typecheck` — passed for Main/preload/shared and renderer.
+- `npm test` — 22 test files, 173 tests passed (unit + property + integration).
+- `npm run build` — passed; Main bundle includes migrations/services, preload exposes the typed
+  bridge and renderer bundles the dashboard/workspace.
+- `npm run rebuild:node` — failed because Visual Studio has no VC++ toolset; the shipped
+  Node-API prebuild still loaded under Node 22.23.5 and all tests passed.
+- `npm run rebuild` — source rebuild unavailable; Node-API prebuild verified under Electron
+  45.7.0 / SQLite 3.54.1 (ABI 150). `npm run rebuild:source` remains available after installing
+  the C++ workload.
+- `npm run smoke:main` — passed: `foreign_keys=1`, `journal_mode=wal`, `synchronous=2`,
+  `busy_timeout=5000`, write/read round trip.
+- Integration tests — migration/user_version/indexes/constraints/rollback, tournament
+  create/settings/status/close/reopen, preferences, player/team CRUD, roster order, average Elo,
+  transfer confirmation/snapshot, TPN lock, game-history deletion block, backup/restore/rotation,
+  DB and JSON round trips, malformed JSON rejection, CSV/XLSX imports, duplicate strategies and
+  invalid-row handling.
+- Runtime check — production Electron renderer loaded via CDP: title `ArbiterDesk`, dashboard
+  text, typed preload API present, `require`/`process`/`Buffer` undefined, CSP
+  `connect-src 'none'`, local fonts, health/preferences/snapshot IPC responses, zero remote
+  requests and zero console errors. Development Vite/Electron startup completed without errors.
+- Git hygiene — no `.db`, `.db-wal`, `.db-shm`, `backups/`, `out/` or `node_modules/` tracked.
+
 ## 12. Build workflow (every step 2–7)
 
 1. Read `AGENTS.md` and the relevant docs.
@@ -516,20 +593,29 @@ Only mark a step complete after its verification commands pass.
 7. Commit with Conventional Commits and push to `origin main`.
 8. Report actual command results; never claim a failed or skipped check as passed.
 
-## 13. Known issues / limitations (Step 3)
+## 13. Known issues / limitations (Step 4)
 
-- No schema migration or tournament database exists yet; Step 4.
-- No tournament UI; Step 4+.
-- No projector window; Step 6.
-- No installer/package configuration; Step 7.
+- Round generation, results, standings screens and reopening belong to Step 5; projector/print
+  to Step 6; packaging to Step 7.
 - Visual Studio/C++ build tools are absent on the current development machine, so
-  `npm run rebuild` uses the verified Node-API prebuild fallback. `npm run rebuild:source`
-  remains available after installing the toolchain.
-- `npm audit` reports one high-severity transitive advisory in `@electron/rebuild` →
-  `node-gyp` → `tar` (development/build dependency). Production dependencies report zero
-  vulnerabilities (`npm audit --omit=dev`).
-- Health IPC reports the database as `closed` because Step 1 opens connections only on demand.
+  `npm run rebuild` uses the verified Node-API prebuild fallback. `npm run rebuild:node` also
+  fails to compile from source; the Node-API prebuild still loads in Node-hosted tests.
+  `npm run rebuild:source` remains available after installing the toolchain.
+- `npm audit` reports one high-severity production advisory for `xlsx@0.18.5` (prototype
+  pollution and ReDoS, no npm fix available) and a development advisory through
+  `@electron/rebuild`/`node-gyp`/`tar`. XLSX parsing is local, formula/macro/VBA execution is
+  disabled and only files explicitly chosen by the organiser are read; the dependency remains
+  a declared risk until SheetJS publishes a fixed npm release.
+- Health IPC reports the database as `closed` until a tournament is created or opened.
 - `npm run smoke:main` creates and deletes a database under the OS temp directory.
+- Player/team tables render inside scroll containers but are not windowed; very large fields
+  rely on the browser's table rendering until a virtual list is added in a later UI step.
+- Import duplicate detection uses FIDE id when present, otherwise normalized last/first name
+  plus birth year. Ambiguous duplicates should be resolved before import.
+- `xlsx` reads only the first worksheet and only cached values; no formulas or macros run.
+- Standings/tie-break screens are not yet wired to the UI; that belongs to Step 5.
+- The standings engine is pure and not yet wired to SQLite, IPC, workers or the UI; that
+  wiring belongs to Steps 5–6.
 - `CUSTOM_WEIGHTED_SWISS_V1` is not FIDE Dutch C.04.3. S1/S2, floater and colour quality are
   weighted criteria, not a full bracket-by-bracket Dutch search.
 - Weighted Blossom is O(n³) worst-case. Large fields should run in a worker in Step 5.

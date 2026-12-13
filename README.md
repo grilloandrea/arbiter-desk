@@ -2,10 +2,10 @@
 
 Offline-first desktop application for individual and team chess tournaments.
 
-> **Status: Step 3 of 7 — standings and tie-breaks.** The runtime, secure IPC bridge, SQLite
-> connection layer, local font system, testing setup, pure pairing engine and pure
-> standings/tie-break engine are in place. Tournament management, projector and packaging are
-> implemented in later steps.
+> **Status: Step 4 of 7 — tournament and roster management.** The runtime, secure IPC bridge,
+> SQLite migration, pure pairing/standings engines, dashboard, player/team CRUD, CSV/XLSX
+> import, backups and JSON/DB portability are in place. Round manager, projector and packaging
+> are implemented in later steps.
 
 ## Why
 
@@ -25,8 +25,12 @@ automatic updates.
 - Deterministic virtual opponents for byes and forfeits and full cascade recalculation after
   any historical correction.
 - Exact integer scores (`_x2`, and `_x4` for Sonneborn-Berger) with no floating point.
-- Pure TypeScript core with Vitest unit tests, fast-check properties and a brute-force
-  matching oracle.
+- SQLite schema v1 with migrations, revision counters, audit log and single-writer session.
+- Dashboard, player/team CRUD, unlimited rosters and drag-and-drop TPN/roster order.
+- Local CSV/XLSX import with header mapping, preview, duplicate strategy and row reports.
+- Verified online backups, restore, rotation and versioned JSON/database portability.
+- Pure TypeScript core with Vitest unit tests, fast-check properties and integration tests
+  on temporary SQLite files.
 
 ## Stack
 
@@ -34,8 +38,9 @@ automatic updates.
 - React 18 + Tailwind CSS + Lucide icons
 - Local fonts: `@fontsource/inter`, `@fontsource/jetbrains-mono`
 - SQLite via `better-sqlite3` in the Main process
-- Vitest + fast-check for pure engine tests
+- Vitest + fast-check for pure engine tests and integration tests
 - Weighted Blossom matching via `edmonds-blossom`
+- Local `papaparse` and `xlsx` for CSV/XLSX import
 - Native PDF printing through Electron in a later step
 
 ## Quick start
@@ -70,6 +75,7 @@ if the C++ toolchain is unavailable. See `docs/testing.md` for the full workflow
 
 - [`docs/architecture.md`](docs/architecture.md)
 - [`docs/database.md`](docs/database.md)
+- [`docs/ipc.md`](docs/ipc.md)
 - [`docs/rules.md`](docs/rules.md)
 - [`docs/testing.md`](docs/testing.md)
 - [`AGENTS.md`](AGENTS.md)

@@ -5,8 +5,9 @@
 ArbiterDesk is a Windows-first Electron desktop application for running individual and team
 chess tournaments completely offline. Step 1 establishes the runtime, security boundary,
 database foundation, tooling and documentation. Step 2 adds the pure pairing engine. Step 3
-adds the pure standings and tie-break engine. Tournament CRUD, the projector and packaging
-arrive in later steps.
+adds the pure standings and tie-break engine. Step 4 adds SQLite migrations, Main services,
+secure IPC and the administrative dashboard for tournaments, teams, rosters, imports,
+backups and portability. The round manager, projector and packaging arrive in later steps.
 
 Non-negotiable constraints:
 
@@ -39,7 +40,8 @@ Non-negotiable constraints:
 ```
 
 The Main process is the only process allowed to touch SQLite or native modules. Renderer
-windows call an explicit API exposed by `src/preload/index.ts`.
+windows call an explicit API exposed by `src/preload/index.ts`. Step 4 implements the
+single-writer session, repositories, audit log, native dialogs, snapshots and the admin UI.
 
 The future projector window will have a separate read-only preload and will not be
 registered as a trusted sender for mutating IPC channels. The pairing and standings engines
@@ -52,6 +54,7 @@ arbiter-desk/
 ├── docs/
 │   ├── architecture.md
 │   ├── database.md
+│   ├── ipc.md
 │   ├── rules.md
 │   └── testing.md
 ├── scripts/
@@ -86,13 +89,35 @@ arbiter-desk/
 │   │   └── types.ts
 │   ├── main/
 │   │   ├── db/
-│   │   │   └── connection.ts
+│   │   │   ├── connection.ts
+│   │   │   ├── mappers.ts
+│   │   │   ├── migrate.ts
+│   │   │   ├── migrations/
+│   │   │   │   └── v1.ts
+│   │   │   └── repositories/
+│   │   │       ├── auditRepository.ts
+│   │   │       ├── playerRepository.ts
+│   │   │       ├── teamRepository.ts
+│   │   │       └── tournamentRepository.ts
 │   │   ├── ipc/
-│   │   │   └── router.ts
+│   │   │   ├── broadcast.ts
+│   │   │   ├── router.ts
+│   │   │   └── validation.ts
 │   │   ├── security/
 │   │   │   ├── hardenSession.ts
 │   │   │   ├── networkPolicy.ts
 │   │   │   └── trustedSenders.ts
+│   │   ├── services/
+│   │   │   ├── backupService.ts
+│   │   │   ├── commandQueue.ts
+│   │   │   ├── dialogService.ts
+│   │   │   ├── importService.ts
+│   │   │   ├── playerService.ts
+│   │   │   ├── portabilityService.ts
+│   │   │   ├── preferencesService.ts
+│   │   │   ├── teamService.ts
+│   │   │   ├── tournamentService.ts
+│   │   │   └── tournamentSession.ts
 │   │   ├── windows/
 │   │   │   └── mainWindow.ts
 │   │   └── index.ts
@@ -102,16 +127,39 @@ arbiter-desk/
 │   │   ├── index.html
 │   │   └── src/
 │   │       ├── App.tsx
+│   │       ├── components/
+│   │       │   ├── TournamentForm.tsx
+│   │       │   └── ui.tsx
+│   │       ├── features/
+│   │       │   ├── HomeDashboard.tsx
+│   │       │   └── workspace/
+│   │       │       ├── BackupsPanel.tsx
+│   │       │       ├── ImportPanel.tsx
+│   │       │       ├── PlayersPanel.tsx
+│   │       │       ├── SettingsPanel.tsx
+│   │       │       ├── TeamsPanel.tsx
+│   │       │       ├── Workspace.tsx
+│   │       │       └── workspaceContext.tsx
+│   │       ├── lib/
+│   │       │   └── format.ts
 │   │       ├── env.d.ts
 │   │       ├── main.tsx
 │   │       └── styles.css
 │   └── shared/
+│       ├── domain.ts
 │       ├── ipc.ts
 │       └── points.ts
 ├── tests/
 │   ├── helpers/
+│   │   ├── database.ts
 │   │   ├── pairing.ts
 │   │   └── standings.ts
+│   ├── integration/
+│   │   ├── backupPortability.test.ts
+│   │   ├── import.test.ts
+│   │   ├── migration.test.ts
+│   │   ├── playersTeams.test.ts
+│   │   └── tournamentService.test.ts
 │   ├── property/
 │   │   ├── pairing.property.test.ts
 │   │   └── standings.property.test.ts
@@ -120,6 +168,7 @@ arbiter-desk/
 │       ├── berger.test.ts
 │       ├── colors.test.ts
 │       ├── initialRanking.test.ts
+│       ├── ipcValidation.test.ts
 │       ├── matching.test.ts
 │       ├── networkPolicy.test.ts
 │       ├── points.test.ts
@@ -128,7 +177,8 @@ arbiter-desk/
 │       ├── standings.tiebreaks.test.ts
 │       ├── standings.validation.test.ts
 │       ├── swiss.test.ts
-│       └── teamBoards.test.ts
+│       ├── teamBoards.test.ts
+│       └── trustedSenders.test.ts
 ├── AGENTS.md
 ├── electron.vite.config.ts
 ├── vitest.config.ts
@@ -137,16 +187,19 @@ arbiter-desk/
 
 Planned growth, by step:
 
-- `src/main/services`: tournament, roster, round, backup, import/export and print services.
-- `src/main/db/migrations`: embedded TypeScript migrations.
-- `src/main/workers`: pairing/standings worker consuming the pure engine.
-- `src/renderer/src/features`: dashboard, players, teams, rounds, standings, projector, print.
-- `src/renderer/projector.html`: second-window entry point.
+- `src/main/workers`: pairing/standings worker consuming the pure engines (Step 5).
+- `src/main/services`: round generation, lineups, result entry, print services (Step 5+).
+- `src/renderer/src/features`: round manager, standings, projector and print (Steps 5–6).
+- `src/renderer/projector.html`: second-window entry point (Step 6).
 
 The Step 2 pairing engine and Step 3 standings engine are deliberately framework-free.
 `matching.ts` is the only module that imports `edmonds-blossom`; all other engine modules
 operate on plain data. This keeps the engines portable to a future worker thread and testable
 under Node/Vitest.
+
+The Step 4 persistence layer is Main-only. `TournamentSession` serialises all operations
+through one command queue; repositories use prepared statements; the renderer receives only
+plain serialisable snapshots.
 
 ## 4. Security baseline
 
@@ -169,8 +222,11 @@ Additional controls:
 - Downloads are cancelled.
 - HTTP, HTTPS, WebSocket and secure WebSocket requests are filtered at session level.
   Production denies all of them; development allows only the exact Vite host.
-- The only preload API currently exposed is `window.arbiterDesk.getHealth()`.
-- IPC handlers validate the sender against a registry of trusted `webContents` IDs.
+- The preload exposes health, preferences, tournament, player, team, import, backup and
+  portability methods. It exposes no raw `ipcRenderer`, path or filesystem primitive.
+- IPC handlers validate the sender against a registry of trusted `webContents` IDs and roles.
+  Mutating channels require an `ADMIN` window.
+- All file paths used by services come from native dialogs in Main, never from the renderer.
 - The production CSP forbids network connections, objects, frames and forms.
 - The development CSP allows inline scripts and localhost connections because Vite HMR
   requires them; this relaxation never applies to a packaged build.
@@ -183,13 +239,15 @@ Content Security Policy is injected by a small Vite plugin in
 1. Request a single-instance lock.
 2. Register global `web-contents-created` guards.
 3. On `app.whenReady`, harden the default session.
-4. Register the IPC router.
+4. Register the IPC router, which constructs preferences, dialogs, the tournament session and
+   the domain services.
 5. Create the main window with secure `webPreferences`.
-6. Register the window's `webContents` as trusted for IPC.
+6. Register the window's `webContents` as trusted `ADMIN`.
 7. On `will-quit`, close any open SQLite connection.
 
-No database connection is opened at startup. `DatabaseManager.status` reports `closed`
-until a tournament file is opened in a later step.
+No database connection is opened at startup. `DatabaseManager.status` reports `closed` until
+the user creates or opens a tournament. Preferences live in `userData`; tournament data lives
+only in the selected `.db` file.
 
 ## 6. Data ownership
 
@@ -238,6 +296,21 @@ The Step 3 engine is a pure library in `src/core/standings`:
 
 The future worker can call `pairRound` and `calculateStandings` with the same serialisable
 snapshots used by the Main process.
+
+## 6.3 Persistence, IPC and administrative UI
+
+- `src/main/db/migrate.ts` applies embedded migrations and verifies `schema_migrations`,
+  `PRAGMA user_version` and the presence of every v1 table.
+- `TournamentSession` owns one connection, a `CommandQueue`, revision increments, audit rows
+  and the mandatory snapshot hook.
+- Repositories use prepared statements only. The renderer receives no SQL or raw IPC handle.
+- `src/main/ipc/router.ts` validates DTOs, checks sender role, opens native dialogs and maps
+  domain errors to `IpcResponse`.
+- `src/main/ipc/broadcast.ts` sends `tournament:updated` only after a committed mutation.
+- The renderer in `src/renderer/src/features` is a read model: dashboard, recent files,
+  tournament form, players/teams CRUD, drag reorder, import wizard, backups and portability.
+- `preferences.json` in `userData` stores recents and last directories. Tournament data stays
+  in the individual SQLite file.
 
 ## 7. Offline verification
 

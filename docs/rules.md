@@ -308,7 +308,9 @@ snapshotted, confirmed operation.
 - Step 2: pairing engine completed under `src/core/pairing`, with unit and property tests.
 - Step 3: standings and tie-break engine completed under `src/core/standings`, with unit and
   property tests.
-- Step 4–7: persistence, operational UI, projector/print and packaging.
+- Step 4: SQLite migration, repositories, tournament/team/player services, secure IPC,
+  dashboard/roster UI, CSV/XLSX import, backups and portability completed.
+- Step 5-7: round manager, projector/print and packaging.
 
 ## 12. Step 2 engine implementation
 

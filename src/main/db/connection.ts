@@ -14,6 +14,7 @@ export interface ConnectionState {
 export interface DatabaseStatus {
   readonly state: 'closed' | 'open'
   readonly journalMode: string | null
+  readonly filePath: string | null
 }
 
 /**
@@ -67,22 +68,31 @@ export function readConnectionState(database: SqliteDatabase): ConnectionState {
  */
 export class DatabaseManager {
   private database: SqliteDatabase | null = null
+  private currentFilePath: string | null = null
 
   get status(): DatabaseStatus {
     return {
       state: this.database === null ? 'closed' : 'open',
       journalMode: this.database === null
         ? null
-        : String(this.database.pragma('journal_mode', { simple: true }))
+        : String(this.database.pragma('journal_mode', { simple: true })),
+      filePath: this.currentFilePath
     }
   }
 
-  open(filePath: string): void {
+  get filePath(): string | null {
+    return this.currentFilePath
+  }
+
+  open(filePath: string): SqliteDatabase {
     if (this.database !== null) {
       throw new Error('A tournament database is already open')
     }
 
-    this.database = openTournamentDatabase(filePath)
+    const database = openTournamentDatabase(filePath)
+    this.database = database
+    this.currentFilePath = resolve(filePath)
+    return database
   }
 
   requireConnection(): SqliteDatabase {
@@ -97,6 +107,7 @@ export class DatabaseManager {
     if (this.database !== null) {
       this.database.close()
       this.database = null
+      this.currentFilePath = null
     }
   }
 }
