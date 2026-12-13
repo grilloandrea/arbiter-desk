@@ -11,10 +11,11 @@ VegaTeam, and must not use their proprietary code or assets.
 
 Repository: `arbiter-desk`
 
-Current status: **Step 4 complete.** The pure pairing and standings engines, SQLite migration,
-Main services, secure IPC, dashboard, roster/team management, CSV/XLSX import, backups and
-portability are implemented and tested. Round manager, projector and packaging remain
-intentionally unimplemented.
+Current status: **Step 5 complete.** The pure pairing and standings engines, SQLite migration,
+Main services, secure IPC, dashboard, roster/team management, CSV/XLSX import, backups,
+portability and the operational round manager (generation, editable drafts, warnings, team
+lineups, results, completion/reopening, stale detection and standings) are implemented and
+tested. Projector/PDF and packaging remain intentionally unimplemented.
 
 ## 2. Non-negotiable constraints
 
@@ -58,9 +59,10 @@ Projector renderer ──────┼── preload/contextBridge ── Main
                          │                              ├─ IPC validation
                          │                              ├─ tournament services
                          │                              ├─ SQLite owner
-                         │                              └─ snapshots / print / PDF
+                         │                              ├─ snapshots / print / PDF
+                         │                              └─ pairing worker (pure Swiss engine)
                          │
-                         └── future worker: pure pairing engine
+                         └── worker thread: deterministic pairing
 ```
 
 Current implementation:
@@ -74,19 +76,24 @@ Current implementation:
 - `src/main/ipc/broadcast.ts` — post-commit `tournament:updated` fan-out.
 - `src/main/db/connection.ts` — SQLite factory, pragmas and `DatabaseManager`.
 - `src/main/db/migrations/v1.ts` + `migrate.ts` — complete schema v1 migration runner.
-- `src/main/db/repositories` — prepared-statement tournament, team, player, audit and round
-  reads.
+- `src/main/db/repositories` — prepared-statement tournament, team, player, audit, round,
+  match, game and pairing-warning reads/writes.
 - `src/main/services` — session/command queue, tournament, player, team, preferences, dialogs,
-  import, backup/restore and JSON portability.
-- `src/preload/index.ts` — typed `window.arbiterDesk` bridge.
+  import, backup/restore, JSON portability and the round manager (`roundService`,
+  `roundData`, `pairingRunner`).
+- `src/main/workers/pairingWorker.ts` — worker entry point for the pure Swiss engine.
+- `src/preload/index.ts` — typed `window.arbiterDesk` bridge, including the `rounds` API.
 - `src/renderer/src/features` — admin dashboard, tournament form, players/teams CRUD,
-  import wizard, backups and portability UI.
+  import wizard, backups, portability, round manager and standings screens.
 - `src/shared` — IPC/domain types and `_x2` score helpers.
 - `src/core/pairing` — pure ranking, availability/BYE, colours, weighted Swiss, Berger and
   team-board helpers.
 - `src/core/standings` — pure scoring, encounter ledger, BH/BH-C1/SB/GP/DE/WIN/BWG, group
   partitioning and deterministic traces.
-- `src/core/utils` — deterministic compare helpers and Mulberry32 seeded PRNG.
+- `src/core/rounds` — pure round history, cached-match scoring, draft validation and
+  non-blocking warning analysis.
+- `src/core/utils` — deterministic compare helpers, Mulberry32 seeded PRNG and canonical
+  JSON/hash helpers.
 
 Implemented and remaining architecture:
 
@@ -95,9 +102,12 @@ Implemented and remaining architecture:
   `audit_log`, commits, then broadcasts `tournament:updated` to all windows.
 - The projector is planned as a separate window with read-only preload; Main rejects mutations
   from a non-ADMIN role.
-- Pairing and standings will run in a worker thread on a plain snapshot to avoid blocking the UI.
-- Engine modules live under `src/core/pairing` and `src/core/standings`, with no Electron,
-  filesystem or SQLite imports.
+- Swiss pairing runs in `worker_threads`; Berger generation is deterministic and cheap enough
+  to run in process. The worker receives only a plain pairing snapshot.
+- A pairing computed by the worker is committed only if the tournament revision still matches
+  the revision captured before the worker started.
+- Engine modules live under `src/core/pairing`, `src/core/standings` and `src/core/rounds`,
+  with no Electron, filesystem or SQLite imports.
 
 ## 5. Folder structure
 
@@ -108,23 +118,24 @@ src/
   core/
     pairing/          ranking, availability, colours, matching, Swiss, Berger, team boards
     standings/        scoring, encounters, tie-breaks, ranking, traces
-    utils/            deterministic compare and seeded PRNG
+    rounds/           round history, cached scoring, draft validation, warning analysis
+    utils/            deterministic compare, seeded PRNG, canonical JSON/hash
     types.ts          pure engine contracts
     index.ts          public engine exports
   main/
     db/               connection, migrations, mappers, repositories
     ipc/              router, DTO validation, post-commit broadcast
     security/         network, session, sender roles
-    services/         session/queue, tournament, player, team, import, backup, JSON, dialogs
+    services/         session/queue, tournament, player, team, import, backup, JSON, round manager
     windows/          window factories
-    workers/          planned Step 5 worker wiring
+    workers/          pairingWorker.ts (pure Swiss engine in a worker thread)
   preload/            typed contextBridge API
-  renderer/           React admin dashboard and workspace; projector planned Step 6
+  renderer/           React admin dashboard, workspace, round manager and standings
   shared/             IPC/domain types, half-point helpers
 tests/
   unit/               pure Vitest tests
   property/           fast-check pairing/standings invariants
-  integration/        migrations, repositories, services, import, backup, portability
+  integration/        migrations, repositories, services, import, backup, portability, rounds
 AGENTS.md
 electron.vite.config.ts
 vitest.config.ts
@@ -143,6 +154,7 @@ npm run rebuild        # best-effort source rebuild + verified N-API fallback
 npm run rebuild:source # force @electron/rebuild (requires C++ build tools)
 npm run rebuild:node   # better-sqlite3 for local Node
 npm run smoke:main
+npm run smoke:rounds   # full round-manager integration flow
 ```
 
 ABI rule:
@@ -155,10 +167,13 @@ ABI rule:
   Visual Studio Build Tools.
 - Node-hosted database tests built from source require `npm run rebuild:node`, then
   `npm run rebuild` again for Electron.
-- Step 1–3 Vitest tests are pure; Step 4 integration tests load `better-sqlite3` on temporary
+- Step 1–3 Vitest tests are pure; Step 4–5 integration tests load `better-sqlite3` on temporary
   files and use the ABI-stable Node-API prebuild.
 - `npm run smoke:main` bundles the real connection module and runs it through the Electron
   binary with `ELECTRON_RUN_AS_NODE=1`, so it always uses the Electron ABI.
+- `npm run build` emits `out/main/workers/pairingWorker.js` plus a shared chunk. The worker
+  runs as a Node worker thread from the built output. Step 7 packaging must keep these files
+  outside the asar archive or unpack them (`asarUnpack`).
 
 ## 7. SQLite schema v1 (implemented in `src/main/db/migrations/v1.ts`)
 
@@ -464,6 +479,61 @@ point; WIN and BWG are plain counts. No floating-point value is accumulated.
 - Restore verifies the candidate and tournament id, snapshots the current file, closes,
   replaces atomically, reopens and broadcasts `RESTORE`.
 
+### Round manager (Step 5)
+
+- Round states: `DRAFT` (editable, unpublished), `PUBLISHED` (visible, results editable),
+  `COMPLETED` (all results present, locked).
+- Generation requires `ACTIVE` and, normally, the previous round `COMPLETED`. Generating with a
+  `PUBLISHED` previous round requires `confirmPendingPrevious: true` and persists a
+  `PREVIOUS_ROUND_NOT_COMPLETED` warning.
+- Every generate/regenerate takes a verified `ROUND_GENERATION` snapshot first. A snapshot
+  failure aborts before any data, revision or audit change.
+- Swiss pairing runs in `worker_threads`; the canonical `PairingInput` is hashed and stored in
+  `rounds.input_hash`. If the tournament revision changes while the worker runs, the result is
+  discarded (`STALE_REVISION`) and nothing is committed.
+- Regenerating an existing `DRAFT` replaces matches/games/warnings. Regenerating a
+  `PUBLISHED`/`COMPLETED` round requires `confirmDestructive: true`; existing results are
+  destroyed, the round returns to `DRAFT`, and a snapshot is taken first.
+- Round robin is generated deterministically from TPN with Berger. A participant added after
+  round 1 is rejected (`ROUND_ROBIN_LATE_ENTRY`); withdrawals/pauses become forfeits while the
+  canonical schedule is preserved. Odd fields use `SCHEDULED_BYE` at 0 points.
+- Swiss late entry records `REQUESTED_BYE` at 0 points for every earlier round, inserted without
+  deleting history; a paused round records `REQUESTED_BYE` at 0 or 0.5 according to
+  `bye_points_mode`.
+- Draft pairings are structurally validated: unknown/wrong-type entities, duplicate entities or
+  tables, missing opponents, paused entities in normal pairings and incomplete coverage block
+  the save. Rematches and colour problems are non-blocking warnings.
+- `saveDraftPairings` replaces the draft atomically, marks manual origin, preserves lineups by
+  team and re-runs warning analysis. `invertMatch` swaps home/away and all board colours,
+  rebuilds the games and rewrites warnings.
+- Warnings persisted in `pairing_warnings`: rematch, three consecutive colours, `|color_diff|>2`,
+  repeated float direction, repeated pairing bye, engine colour exception, pairing-bye info and
+  previous-round-incomplete. They are visible, acknowledgeable and never block publication.
+- Team lineups contain exactly `boards_per_team` slots. Active/paused players are filtered for
+  the round; missing slots become forfeits. With `enforce_board_order` the selected players are
+  sorted by roster order; without it the organiser order is preserved. A whole-match forfeit
+  writes a forfeit result to every board, preserves the lineups and recomputes GP/MP.
+- Results: individual matches use one game result; team matches require one result per board.
+  Cached match/board points are recomputed from source data in the same transaction and compared
+  with the stored values; divergence raises `SCORE_CACHE_MISMATCH`/`cacheWarnings`.
+- Keyboard entry: `1` = 1–0, `2`/`=` = ½–½, `0` = 0–1, `F` opens a keyboardable forfeit picker;
+  arrows move the focused row, focus advances after save, and shortcuts are ignored while typing
+  or while a modal is open.
+- `COMPLETED` is allowed only when no board is `PENDING`. Reopening returns `COMPLETED` to
+  `PUBLISHED`, takes a `RETROACTIVE_CORRECTION` snapshot, and reopens the tournament if it was
+  `COMPLETED`.
+- Editing a result in a round with any later round takes a snapshot before the save. Standings
+  are always rebuilt from source results; later rounds are never regenerated automatically.
+- `rounds.input_hash` is compared with a fresh canonical hash. A future round whose stored hash
+  differs is flagged `stale` ("abbinamento potenzialmente obsoleto"). Regeneration remains an
+  explicit, snapshotted, confirmed operation.
+- The `rounds` IPC API is read/write for `ADMIN`; `round:getState` is also available to trusted
+  read-only windows. All mutations broadcast `tournament:updated` with scope `ROUNDS` only after
+  commit.
+- Every round mutation is guarded by the revision read at the start. A concurrent change returns
+  `STALE_REVISION` instead of overwriting a newer draft or result set; the renderer reloads the
+  current state on error.
+
 ### Snapshots and reopening
 
 - Snapshot before round generation/regeneration, mass import, retroactive result correction,
@@ -503,8 +573,9 @@ point; WIN and BWG are plain counts. No floating-point value is accumulated.
   WIN, BWG, cascade recalculation, Vitest.
 - [x] **Step 4 - Dashboard/roster/import/backup:** tournament CRUD, unlimited players/teams,
   CSV/XLSX import, snapshots and JSON/DB portability.
-- [ ] **Step 5 — Round manager:** editable drafts, warnings, colour inversion, team lineups,
-  keyboard results, reopening.
+- [x] **Step 5 — Round manager:** worker Swiss generation, verified snapshots, editable drafts,
+  warnings, colour inversion, team lineups, keyboard results, completion/reopening, stale
+  detection and standings UI.
 - [ ] **Step 6 — Projector and PDF:** synchronized second window, print documents.
 - [ ] **Step 7 — Packaging and portfolio:** electron-builder, asarUnpack, offline smoke,
   professional README.
@@ -583,6 +654,37 @@ Only mark a step complete after its verification commands pass.
   requests and zero console errors. Development Vite/Electron startup completed without errors.
 - Git hygiene — no `.db`, `.db-wal`, `.db-shm`, `backups/`, `out/` or `node_modules/` tracked.
 
+### Step 5 verification log
+
+- `npm run typecheck` — passed for Main/preload/shared and renderer.
+- `npm test` — 23 test files, 191 tests passed (unit + property + integration).
+- `npm run smoke:rounds` — passed; runs the round-manager integration suite on temporary
+  databases.
+- `npm run build` — passed; emits `out/main/index.js`,
+  `out/main/workers/pairingWorker.js`, the shared Swiss chunk, typed preload and the round
+  manager renderer. The built worker was executed directly with a plain `PairingInput` and
+  returned a valid structured outcome.
+- `npm run rebuild` — source rebuild unavailable; Node-API prebuild verified under Electron
+  45.7.0 / SQLite 3.54.1 (ABI 150).
+- `npm run smoke:main` — passed: pragmas, WAL, FULL, busy timeout and write/read round trip.
+- `npm run dev` — Vite and Electron started without errors; the main build emitted the worker
+  entry and the shared Swiss chunk.
+- Runtime check — production Electron renderer via CDP opened a seeded tournament through
+  `tournament.openRecent`, generated round 1 through the built `pairingWorker`, rendered the
+  Turni/Classifica tabs, published the draft and entered a result through the typed `rounds`
+  bridge. `window.require`/`process`/`Buffer` were undefined, CSP remained `connect-src
+  'none'`, fonts were local, and zero console errors were observed. The offline request filter
+  was not changed in this step; Step 4 recorded zero remote requests with the same policy.
+- Round integration scenarios — Swiss generate/publish/results/round 2; odd-field pairing bye;
+  paused requested bye; late-entry zero byes with a 0.5 requested-bye mode; manual rematch with
+  persistent warning/acknowledgement; structural duplicate rejection; reopened round with
+  updated standings and stale future round; worker/snapshot/revision failures with no partial
+  mutation; destructive regeneration and pending-previous confirmation; individual and team
+  colour inversion; Berger schedule/withdrawal/late-entry rejection; reserve-aware lineups for
+  B = 1, 4, 7; team board GP/MP updates; match forfeit; published lineup correction with
+  snapshot; cached-score divergence detection.
+- Git hygiene — no `.db`, `.db-wal`, `.db-shm`, `backups/`, `out/` or `node_modules/` tracked.
+
 ## 12. Build workflow (every step 2–7)
 
 1. Read `AGENTS.md` and the relevant docs.
@@ -594,10 +696,10 @@ Only mark a step complete after its verification commands pass.
 7. Commit with Conventional Commits and push to `origin main`.
 8. Report actual command results; never claim a failed or skipped check as passed.
 
-## 13. Known issues / limitations (Step 4)
+## 13. Known issues / limitations (Step 5)
 
-- Round generation, results, standings screens and reopening belong to Step 5; projector/print
-  to Step 6; packaging to Step 7.
+- Projector/print belongs to Step 6; packaging/installer to Step 7. The round manager is
+  implemented only in the admin workspace.
 - Visual Studio/C++ build tools are absent on the current development machine, so
   `npm run rebuild` uses the verified Node-API prebuild fallback. `npm run rebuild:node` also
   fails to compile from source; the Node-API prebuild still loads in Node-hosted tests.
@@ -608,18 +710,17 @@ Only mark a step complete after its verification commands pass.
   disabled and only files explicitly chosen by the organiser are read; the dependency remains
   a declared risk until SheetJS publishes a fixed npm release.
 - Health IPC reports the database as `closed` until a tournament is created or opened.
-- `npm run smoke:main` creates and deletes a database under the OS temp directory.
-- Player/team tables render inside scroll containers but are not windowed; very large fields
-  rely on the browser's table rendering until a virtual list is added in a later UI step.
+- `npm run smoke:main` creates and deletes a database under the OS temp directory;
+  `npm run smoke:rounds` runs the round-manager integration flow on temporary databases.
+- Player/team/round tables render inside scroll containers but are not windowed; very large
+  fields rely on the browser's table rendering until a virtual list is added later.
 - Import duplicate detection uses FIDE id when present, otherwise normalized last/first name
   plus birth year. Ambiguous duplicates should be resolved before import.
 - `xlsx` reads only the first worksheet and only cached values; no formulas or macros run.
-- Standings/tie-break screens are not yet wired to the UI; that belongs to Step 5.
-- The standings engine is pure and not yet wired to SQLite, IPC, workers or the UI; that
-  wiring belongs to Steps 5–6.
 - `CUSTOM_WEIGHTED_SWISS_V1` is not FIDE Dutch C.04.3. S1/S2, floater and colour quality are
   weighted criteria, not a full bracket-by-bracket Dutch search.
-- Weighted Blossom is O(n³) worst-case. Large fields should run in a worker in Step 5.
+- Weighted Blossom is O(n³) worst-case. Swiss pairing runs in a worker thread, but very large
+  fields still take time and the worker has a 60-second guard.
 - Pairing costs are safe integers; extremely large fields return `COST_OVERFLOW` rather than
   saturating or using floating point.
 - `edmonds-blossom` is an old but isolated MIT dependency; `matching.ts` validates its output
@@ -635,5 +736,24 @@ Only mark a step complete after its verification commands pass.
 - Team board colours, `WIN` and `BWG` rely on the home/away board-parity rule from Step 2.
 - `DE` requires a completed over-the-board encounter for every pair in the tied group; byes,
   virtual opponents and pending encounters make it non-applicable.
-- The standings engine is pure and not yet wired to SQLite, IPC, workers or the UI; that
-  wiring belongs to Steps 4–6.
+- Late-entry requested byes use an explicit `requestedByePointsX2 = 0` override in the
+  standings contract so a configured 0.5 requested-bye mode cannot award points to a late
+  entrant.
+- In a round robin, `total_rounds` is advisory: the Berger schedule length is authoritative.
+  The UI uses the schedule length for the suggested round but the stored setting is not
+  rewritten. A participant added after round 1 is rejected rather than pretending to preserve
+  the canonical schedule.
+- Round-robin pauses/withdrawals become forfeits because the schedule must be preserved; a
+  Swiss pause records a requested bye instead.
+- Every result correction in a round that has a later round takes a `RETROACTIVE_CORRECTION`
+  snapshot. This is safe but can create several snapshots during a correction session.
+- Round completion does not automatically complete the tournament. The existing tournament
+  status command remains the explicit action; reopening a completed round reopens the
+  tournament if needed.
+- The pairing worker is emitted as `out/main/workers/pairingWorker.js` plus a shared chunk. In
+  an asar-packaged build these files must be unpacked (`asarUnpack`) so `worker_threads` can
+  load them; this is a Step 7 packaging requirement.
+- `round:getState` recomputes the standings and canonical hashes on demand. It is deterministic
+  but O(rounds²) for stale detection; very large tournaments may need a cached read model.
+- The round manager does not virtualise very large tables and does not include an end-to-end
+  native-dialog UI test; services, IPC DTOs and the built renderer are verified separately.

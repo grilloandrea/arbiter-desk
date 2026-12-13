@@ -2,10 +2,10 @@
 
 Offline-first desktop application for individual and team chess tournaments.
 
-> **Status: Step 4 of 7 — tournament and roster management.** The runtime, secure IPC bridge,
-> SQLite migration, pure pairing/standings engines, dashboard, player/team CRUD, CSV/XLSX
-> import, backups and JSON/DB portability are in place. Round manager, projector and packaging
-> are implemented in later steps.
+> **Status: Step 5 of 7 — round manager.** The runtime, secure IPC bridge, SQLite
+> migration, pure pairing/standings engines, dashboard, roster management, import, backups,
+> portability and the operational round flow are in place. Projector/PDF and packaging are
+> implemented in later steps.
 
 ## Why
 
@@ -29,6 +29,9 @@ automatic updates.
 - Dashboard, player/team CRUD, unlimited rosters and drag-and-drop TPN/roster order.
 - Local CSV/XLSX import with header mapping, preview, duplicate strategy and row reports.
 - Verified online backups, restore, rotation and versioned JSON/database portability.
+- Operational round manager: verified generation snapshots, worker-based Swiss pairing,
+  editable drafts, persistent non-blocking warnings, colour inversion, team lineups,
+  keyboard result entry, round completion/reopening and automatic stale-pairing detection.
 - Pure TypeScript core with Vitest unit tests, fast-check properties and integration tests
   on temporary SQLite files.
 
@@ -65,6 +68,7 @@ npm run rebuild        # source rebuild when possible; verified N-API fallback
 npm run rebuild:source # force @electron/rebuild (requires C++ build tools)
 npm run rebuild:node   # better-sqlite3 for local Node
 npm run smoke:main     # SQLite smoke test using Electron's ABI
+npm run smoke:rounds   # full round-manager integration flow
 ```
 
 `better-sqlite3` 13 ships ABI-stable Node-API prebuilds. `npm run rebuild` still attempts a

@@ -492,6 +492,27 @@ function validateMatch(
     }
   }
 
+  if (match.requestedByePointsX2 !== undefined) {
+    if (match.byeType !== 'REQUESTED_BYE') {
+      return {
+        code: 'INVALID_MATCH',
+        message: 'requestedByePointsX2 is only valid for a REQUESTED_BYE match',
+        details: { roundNumber, tableNumber: match.tableNumber }
+      }
+    }
+
+    if (
+      !Number.isInteger(match.requestedByePointsX2) ||
+      match.requestedByePointsX2 < 0
+    ) {
+      return {
+        code: 'INVALID_MATCH',
+        message: 'requestedByePointsX2 must be a non-negative integer',
+        details: { roundNumber, tableNumber: match.tableNumber }
+      }
+    }
+  }
+
   if (isBye) {
     if (match.result !== undefined) {
       return {

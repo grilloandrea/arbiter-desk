@@ -7,17 +7,28 @@ import {
   type HealthInfo
 } from '../shared/ipc'
 import type {
+  AcknowledgeWarningInput,
   AppPreferences,
+  AvailabilityInput,
   BackupFile,
+  BoardResultInput,
   CreateBackupInput,
+  GenerateRoundInput,
   ImportAnalysis,
   ImportCommitRequest,
   ImportReport,
+  InvertMatchInput,
   IpcResponse,
+  MatchForfeitInput,
   MutationResult,
   PlayerDraft,
   PlayerUpdateInput,
   ReorderInput,
+  RoundManagerState,
+  RoundResultInput,
+  RoundStateRequest,
+  SaveDraftPairingsInput,
+  SaveLineupsInput,
   TeamDraft,
   TeamUpdateInput,
   TournamentSettingsInput,
@@ -82,6 +93,34 @@ const api: ArbiterDeskApi = {
       invoke<MutationResult>(IPC_CHANNELS.teamDelete, teamId),
     reorder: (orderedIds: readonly string[]) =>
       invoke<MutationResult>(IPC_CHANNELS.teamReorder, orderedIds)
+  },
+  rounds: {
+    getState: (request: RoundStateRequest = {}) =>
+      invoke<RoundManagerState>(IPC_CHANNELS.roundGetState, request),
+    generate: (input: GenerateRoundInput) =>
+      invoke<MutationResult>(IPC_CHANNELS.roundGenerate, input),
+    savePairings: (input: SaveDraftPairingsInput) =>
+      invoke<MutationResult>(IPC_CHANNELS.roundSavePairings, input),
+    invertMatch: (input: InvertMatchInput) =>
+      invoke<MutationResult>(IPC_CHANNELS.roundInvertMatch, input),
+    publish: (roundNumber: number) =>
+      invoke<MutationResult>(IPC_CHANNELS.roundPublish, roundNumber),
+    complete: (roundNumber: number) =>
+      invoke<MutationResult>(IPC_CHANNELS.roundComplete, roundNumber),
+    reopen: (roundNumber: number) =>
+      invoke<MutationResult>(IPC_CHANNELS.roundReopen, roundNumber),
+    enterResult: (input: RoundResultInput) =>
+      invoke<MutationResult>(IPC_CHANNELS.roundEnterResult, input),
+    enterBoardResult: (input: BoardResultInput) =>
+      invoke<MutationResult>(IPC_CHANNELS.roundEnterBoardResult, input),
+    matchForfeit: (input: MatchForfeitInput) =>
+      invoke<MutationResult>(IPC_CHANNELS.roundMatchForfeit, input),
+    saveLineups: (input: SaveLineupsInput) =>
+      invoke<MutationResult>(IPC_CHANNELS.roundSaveLineups, input),
+    acknowledgeWarning: (input: AcknowledgeWarningInput) =>
+      invoke<MutationResult>(IPC_CHANNELS.roundAcknowledgeWarning, input),
+    setAvailability: (input: AvailabilityInput) =>
+      invoke<MutationResult>(IPC_CHANNELS.roundSetAvailability, input)
   },
   imports: {
     analyze: () => invoke<ImportAnalysis | null>(IPC_CHANNELS.importAnalyze),

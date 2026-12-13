@@ -39,6 +39,19 @@
 | `team:update` | invoke | admin | `TeamUpdateInput` | `IpcResponse<MutationResult>` |
 | `team:delete` | invoke | admin | `teamId` | `IpcResponse<MutationResult>` |
 | `team:reorder` | invoke | admin | `orderedIds` | `IpcResponse<MutationResult>` |
+| `round:getState` | invoke | trusted | `RoundStateRequest` | `IpcResponse<RoundManagerState>` |
+| `round:generate` | invoke | admin | `GenerateRoundInput` | `IpcResponse<MutationResult>` |
+| `round:savePairings` | invoke | admin | `SaveDraftPairingsInput` | `IpcResponse<MutationResult>` |
+| `round:invertMatch` | invoke | admin | `InvertMatchInput` | `IpcResponse<MutationResult>` |
+| `round:publish` | invoke | admin | `roundNumber` | `IpcResponse<MutationResult>` |
+| `round:complete` | invoke | admin | `roundNumber` | `IpcResponse<MutationResult>` |
+| `round:reopen` | invoke | admin | `roundNumber` | `IpcResponse<MutationResult>` |
+| `round:enterResult` | invoke | admin | `RoundResultInput` | `IpcResponse<MutationResult>` |
+| `round:enterBoardResult` | invoke | admin | `BoardResultInput` | `IpcResponse<MutationResult>` |
+| `round:matchForfeit` | invoke | admin | `MatchForfeitInput` | `IpcResponse<MutationResult>` |
+| `round:saveLineups` | invoke | admin | `SaveLineupsInput` | `IpcResponse<MutationResult>` |
+| `round:acknowledgeWarning` | invoke | admin | `AcknowledgeWarningInput` | `IpcResponse<MutationResult>` |
+| `round:setAvailability` | invoke | admin | `AvailabilityInput` | `IpcResponse<MutationResult>` |
 | `import:analyze` | invoke | admin | — (native dialog) | `IpcResponse<ImportAnalysis \| null>` |
 | `import:commit` | invoke | admin | `ImportCommitRequest` | `IpcResponse<ImportReport>` |
 | `backup:create` | invoke | admin | `CreateBackupInput` | `IpcResponse<BackupFile>` |
@@ -62,6 +75,7 @@ interface TournamentUpdatedEvent {
     | 'STATUS'
     | 'PLAYERS'
     | 'TEAMS'
+    | 'ROUNDS'
     | 'IMPORT'
     | 'BACKUP'
     | 'RESTORE'
@@ -75,7 +89,70 @@ The event is sent after commit to every trusted window. The renderer calls
 `tournament.getSnapshot()` and `preferences.get()` again. A stale response is discarded by
 comparing its revision with the event revision in future consumers.
 
-## 4. Results and errors
+## 4. Round manager flow
+
+`round:getState` returns a complete serialisable read model:
+
+- `RoundOverview[]` with status, table count, pending boards and `stale`;
+- `detail` for the requested round (or the suggested round) with matches, boards, cached
+  points, warnings and manual flags;
+- live `standings` through the last published/completed round;
+- participants with TPN, roster order, availability, entry round and score;
+- `cacheWarnings` when a stored match total differs from a fresh source calculation;
+- `suggestedRoundNumber` and the effective round count (Berger schedule length for round
+  robin).
+
+Mutation DTOs:
+
+```ts
+GenerateRoundInput = {
+  roundNumber: number;
+  regenerate?: boolean;
+  confirmPendingPrevious?: boolean;
+  confirmDestructive?: boolean;
+};
+
+SaveDraftPairingsInput = {
+  roundNumber: number;
+  pairings: {
+    tableNumber: number;
+    whiteEntityId: string;
+    blackEntityId: string | null;
+    byeType: 'NONE' | 'PAIRING_BYE' | 'REQUESTED_BYE' | 'FORFEIT' | 'SCHEDULED_BYE';
+  }[];
+};
+
+RoundResultInput = { roundNumber; tableNumber; result: GameResult };
+BoardResultInput = { roundNumber; tableNumber; boardNumber; result: GameResult };
+MatchForfeitInput = { roundNumber; tableNumber; winnerEntityId: string | null };
+SaveLineupsInput = {
+  roundNumber; tableNumber;
+  homePlayerIds: (string | null)[];
+  awayPlayerIds: (string | null)[];
+  confirmCorrection?: boolean;
+};
+AvailabilityInput = {
+  entityId: string;
+  action: 'PAUSE_ROUND' | 'UNPAUSE_ROUND' | 'WITHDRAW' | 'REACTIVATE';
+  roundNumber?: number;
+};
+```
+
+Generation sequence:
+
+1. Main validates the DTO and the sender role.
+2. `RoundService` loads the current read model and rebuilds the pure pairing input.
+3. A verified `ROUND_GENERATION` snapshot is created.
+4. The Swiss engine runs in `worker_threads`; Berger runs in process.
+5. The result is committed only if the tournament revision is unchanged; otherwise
+   `STALE_REVISION` is returned and nothing is written.
+6. The transaction stores the round, matches, games, cached points and warnings, increments the
+   revision, appends audit and broadcasts `scope: 'ROUNDS'`.
+
+Retroactive result edits use `TournamentSession.snapshotAndMutate`, so the snapshot and the
+mutation occupy one queue slot and a snapshot failure leaves data, revision and audit untouched.
+
+## 5. Results and errors
 
 All new channels return a discriminated result:
 
@@ -89,7 +166,7 @@ Validation and domain errors carry stable codes such as `INVALID_INPUT`, `DUPLIC
 `TEAM_REQUIRED`, `TRANSFER_REQUIRES_CONFIRMATION`, `ORDER_LOCKED`, `TOURNAMENT_LOCKED`,
 `BACKUP_TOURNAMENT_MISMATCH`, `IMPORT_TOKEN_EXPIRED`.
 
-## 5. File access
+## 6. File access
 
 - `tournament:openDialog`, `files:importDatabase`, `files:importJson` and `import:analyze`
   open native dialogs in Main.
@@ -100,7 +177,7 @@ Validation and domain errors carry stable codes such as `INVALID_INPUT`, `DUPLIC
 - `backup:restore` accepts a plain backup file name, validates the strict
   `arbiterdesk-*.db` pattern and resolves it inside the tournament `backups/` directory.
 
-## 6. Single-writer mutation
+## 7. Single-writer mutation
 
 `TournamentSession.mutate` runs inside `better-sqlite3` `transaction()`:
 
@@ -112,3 +189,11 @@ Validation and domain errors carry stable codes such as `INVALID_INPUT`, `DUPLIC
 
 The broadcast happens only after the transaction returns. A thrown task rolls back the entity
 change, the revision update and the audit row.
+
+Round-manager mutations also use:
+
+- `mutateGuarded(expectedRevision, ...)`: aborts with `STALE_REVISION` if another mutation
+  committed after the read (important after an asynchronous pairing worker).
+- `snapshotAndMutate({ reason, expectedRevision, ... })`: creates the verified snapshot and
+  performs the guarded mutation in the same queue slot, so a snapshot failure leaves data,
+  revision and audit untouched.

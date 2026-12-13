@@ -81,6 +81,19 @@ export function deleteTeam(database: SqliteDatabase, teamId: string): void {
   database.prepare('DELETE FROM teams WHERE id = ?').run(teamId)
 }
 
+export function updateTeamAvailability(
+  database: SqliteDatabase,
+  teamId: string,
+  isWithdrawn: boolean,
+  pausedRounds: readonly number[]
+): void {
+  database
+    .prepare(
+      'UPDATE teams SET is_withdrawn = ?, paused_rounds = ? WHERE id = ?'
+    )
+    .run(isWithdrawn ? 1 : 0, JSON.stringify(pausedRounds), teamId)
+}
+
 export function teamHasPlayers(database: SqliteDatabase, teamId: string): boolean {
   const row = database
     .prepare('SELECT 1 AS found FROM players WHERE team_id = ? LIMIT 1')

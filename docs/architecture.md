@@ -7,7 +7,9 @@ chess tournaments completely offline. Step 1 establishes the runtime, security b
 database foundation, tooling and documentation. Step 2 adds the pure pairing engine. Step 3
 adds the pure standings and tie-break engine. Step 4 adds SQLite migrations, Main services,
 secure IPC and the administrative dashboard for tournaments, teams, rosters, imports,
-backups and portability. The round manager, projector and packaging arrive in later steps.
+backups and portability. Step 5 adds the round manager: worker Swiss generation, editable
+drafts, warnings, team lineups, results, completion/reopening, stale detection and standings.
+The projector and packaging arrive in later steps.
 
 Non-negotiable constraints:
 
@@ -35,17 +37,19 @@ Non-negotiable constraints:
 │ Tournament services · SQLite owner · snapshots · PDF/print       │
 └───────────────┬──────────────────────────────┬──────────────────┘
                 │                              │
-       better-sqlite3                 Worker thread (planned Step 5)
-       one .db per tournament         pure pairing/standings engine
+       better-sqlite3                 Worker thread
+       one .db per tournament         pure Swiss pairing engine
 ```
 
 The Main process is the only process allowed to touch SQLite or native modules. Renderer
 windows call an explicit API exposed by `src/preload/index.ts`. Step 4 implements the
 single-writer session, repositories, audit log, native dialogs, snapshots and the admin UI.
+Step 5 adds the round manager and the worker-backed Swiss generation.
 
 The future projector window will have a separate read-only preload and will not be
-registered as a trusted sender for mutating IPC channels. The pairing and standings engines
-will run in a worker thread and receive a plain, serialisable snapshot of the tournament state.
+registered as a trusted sender for mutating IPC channels. Swiss pairing runs in a worker thread
+and receives a plain, serialisable snapshot of the tournament state. Standings are pure and
+fast enough to recompute in Main on demand; the round manager read model calls the same engine.
 
 ## 3. Current folder structure
 
@@ -82,7 +86,15 @@ arbiter-desk/
 │   │   │   ├── tiebreaks.ts
 │   │   │   ├── types.ts
 │   │   │   └── validation.ts
+│   │   ├── rounds/
+│   │   │   ├── analysis.ts
+│   │   │   ├── draft.ts
+│   │   │   ├── history.ts
+│   │   │   ├── index.ts
+│   │   │   ├── score.ts
+│   │   │   └── types.ts
 │   │   ├── utils/
+│   │   │   ├── canonical.ts
 │   │   │   ├── compare.ts
 │   │   │   └── random.ts
 │   │   ├── index.ts
@@ -97,6 +109,7 @@ arbiter-desk/
 │   │   │   └── repositories/
 │   │   │       ├── auditRepository.ts
 │   │   │       ├── playerRepository.ts
+│   │   │       ├── roundRepository.ts
 │   │   │       ├── teamRepository.ts
 │   │   │       └── tournamentRepository.ts
 │   │   ├── ipc/
@@ -112,14 +125,19 @@ arbiter-desk/
 │   │   │   ├── commandQueue.ts
 │   │   │   ├── dialogService.ts
 │   │   │   ├── importService.ts
+│   │   │   ├── pairingRunner.ts
 │   │   │   ├── playerService.ts
 │   │   │   ├── portabilityService.ts
 │   │   │   ├── preferencesService.ts
+│   │   │   ├── roundData.ts
+│   │   │   ├── roundService.ts
 │   │   │   ├── teamService.ts
 │   │   │   ├── tournamentService.ts
 │   │   │   └── tournamentSession.ts
 │   │   ├── windows/
 │   │   │   └── mainWindow.ts
+│   │   ├── workers/
+│   │   │   └── pairingWorker.ts
 │   │   └── index.ts
 │   ├── preload/
 │   │   └── index.ts
@@ -136,7 +154,10 @@ arbiter-desk/
 │   │       │       ├── BackupsPanel.tsx
 │   │       │       ├── ImportPanel.tsx
 │   │       │       ├── PlayersPanel.tsx
+│   │       │       ├── RoundManagerPanel.tsx
 │   │       │       ├── SettingsPanel.tsx
+│   │       │       ├── StandingsPanel.tsx
+│   │       │       ├── StandingsTable.tsx
 │   │       │       ├── TeamsPanel.tsx
 │   │       │       ├── Workspace.tsx
 │   │       │       └── workspaceContext.tsx
@@ -159,6 +180,7 @@ arbiter-desk/
 │   │   ├── import.test.ts
 │   │   ├── migration.test.ts
 │   │   ├── playersTeams.test.ts
+│   │   ├── roundManager.test.ts
 │   │   └── tournamentService.test.ts
 │   ├── property/
 │   │   ├── pairing.property.test.ts
@@ -187,19 +209,21 @@ arbiter-desk/
 
 Planned growth, by step:
 
-- `src/main/workers`: pairing/standings worker consuming the pure engines (Step 5).
-- `src/main/services`: round generation, lineups, result entry, print services (Step 5+).
-- `src/renderer/src/features`: round manager, standings, projector and print (Steps 5–6).
 - `src/renderer/projector.html`: second-window entry point (Step 6).
+- Print/PDF services and synchronized projector read model (Step 6).
+- electron-builder packaging, `asarUnpack` for the pairing worker and native SQLite binary
+  (Step 7).
 
-The Step 2 pairing engine and Step 3 standings engine are deliberately framework-free.
-`matching.ts` is the only module that imports `edmonds-blossom`; all other engine modules
-operate on plain data. This keeps the engines portable to a future worker thread and testable
+The Step 2 pairing engine, Step 3 standings engine and Step 5 round helpers are deliberately
+framework-free. `matching.ts` is the only module that imports `edmonds-blossom`; all other
+engine modules operate on plain data. This keeps the engines portable to the worker and testable
 under Node/Vitest.
 
 The Step 4 persistence layer is Main-only. `TournamentSession` serialises all operations
 through one command queue; repositories use prepared statements; the renderer receives only
-plain serialisable snapshots.
+plain serialisable snapshots. The Step 5 round manager builds a pure history snapshot, runs the
+Swiss engine in a worker and commits only against the revision captured before the worker
+started.
 
 ## 4. Security baseline
 
@@ -222,7 +246,7 @@ Additional controls:
 - Downloads are cancelled.
 - HTTP, HTTPS, WebSocket and secure WebSocket requests are filtered at session level.
   Production denies all of them; development allows only the exact Vite host.
-- The preload exposes health, preferences, tournament, player, team, import, backup and
+- The preload exposes health, preferences, tournament, player, team, round, import, backup and
   portability methods. It exposes no raw `ipcRenderer`, path or filesystem primitive.
 - IPC handlers validate the sender against a registry of trusted `webContents` IDs and roles.
   Mutating channels require an `ADMIN` window.
@@ -254,8 +278,8 @@ only in the selected `.db` file.
 - Main process: exclusive owner of `better-sqlite3`.
 - Renderer: view models and commands only, through preload.
 - Shared module: pure types, channel names and half-point arithmetic.
-- Core engine: pure pairing and standings computation, no I/O, no Electron and no SQLite.
-- Future worker: executes the same pure engines off the Main thread.
+- Core engine: pure pairing, standings and round computation, no I/O, no Electron and no SQLite.
+- Worker: executes the same pure Swiss pairing engine off the Main thread.
 
 All scores are represented as integer half-points (`_x2`), never accumulated as floating
 point values. Individual SB and team EMGSB use exact integer quarter-points (`_x4`) because
@@ -276,8 +300,9 @@ The Step 2 engine is a pure library in `src/core`:
 - The engine has no Electron, SQLite, filesystem, clock or random global dependencies. A saved
   seed is the only randomness input.
 
-A future worker can call the same `pairRound` function with a serialisable snapshot; no engine
-module needs to move or be rewritten.
+A worker can call the same `pairRound` function with a serialisable snapshot; no engine
+module needs to move or be rewritten. `src/main/workers/pairingWorker.ts` is the built worker
+entry point and `WorkerPairingRunner` adds a missing-file fallback and a timeout.
 
 ## 6.2 Standings engine
 
@@ -294,10 +319,38 @@ The Step 3 engine is a pure library in `src/core/standings`:
 - The engine has no Electron, SQLite, filesystem, clock or random global dependencies. It
   never reads a previous result from a cache, so retroactive corrections always cascade.
 
-The future worker can call `pairRound` and `calculateStandings` with the same serialisable
-snapshots used by the Main process.
+The worker calls `pairRound` with the same serialisable snapshots used by the Main process.
+Standings are recomputed in Main from source rows; they are fast, pure and deterministic.
 
-## 6.3 Persistence, IPC and administrative UI
+## 6.3 Round manager
+
+The Step 5 flow is implemented in `src/main/services/roundService.ts` on top of the pure
+`src/core/rounds` helpers:
+
+- `history.ts` rebuilds scores, colour history, opponents, float direction, bye/forfeit flags
+  and entry rounds from source matches. A late entrant is derived from the participant creation
+  timestamp and the already generated rounds.
+- `score.ts` recomputes cached match/board totals with the same scoring helpers as the
+  standings engine, including explicit zero points for late-entry byes.
+- `draft.ts` validates structural draft corruption only; rematches and colour problems remain
+  warnings.
+- `analysis.ts` produces the non-blocking warning set persisted in `pairing_warnings`.
+- `canonical.ts` provides deterministic JSON and a 64-bit FNV-1a hash for `rounds.input_hash`.
+
+Generation sequence: rebuild history, hash the input, create a verified snapshot, run the
+worker, then commit in a transaction guarded by the revision captured before the worker. A
+change during the worker returns `STALE_REVISION` and writes nothing. Regeneration of a
+published round requires destructive confirmation. Retroactive corrections use
+`TournamentSession.snapshotAndMutate`.
+
+The admin renderer gains two tabs:
+
+- **Turni**: round sidebar with statuses/stale flags, draft table with drag swaps and colour
+  inversion, warnings with acknowledgement, team lineup editor, keyboard result entry, match
+  forfeit, publish/complete/reopen and an inline standings table.
+- **Classifica**: the full standings view through the last published/completed round.
+
+## 6.4 Persistence, IPC and administrative UI
 
 - `src/main/db/migrate.ts` applies embedded migrations and verifies `schema_migrations`,
   `PRAGMA user_version` and the presence of every v1 table.
@@ -308,7 +361,8 @@ snapshots used by the Main process.
   domain errors to `IpcResponse`.
 - `src/main/ipc/broadcast.ts` sends `tournament:updated` only after a committed mutation.
 - The renderer in `src/renderer/src/features` is a read model: dashboard, recent files,
-  tournament form, players/teams CRUD, drag reorder, import wizard, backups and portability.
+  tournament form, players/teams CRUD, drag reorder, import wizard, backups, portability,
+  round manager and standings.
 - `preferences.json` in `userData` stores recents and last directories. Tournament data stays
   in the individual SQLite file.
 
@@ -324,6 +378,8 @@ The application must remain functional with no network adapter. The current cont
 
 The smoke test opens a SQLite database in the operating-system temporary directory and
 removes it afterwards. It must never create database files inside the repository.
+`npm run smoke:rounds` runs the complete generate/publish/results/repair/team flow on temporary
+databases.
 
 `npm run rebuild` attempts a source rebuild for Electron and, when the C++ toolchain is not
 available, verifies the ABI-stable Node-API prebuild shipped with `better-sqlite3` 13. The

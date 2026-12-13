@@ -72,6 +72,11 @@ export interface StandingsMatch {
    * the forfeit winner.
    */
   readonly forfeitWinnerEntityId?: EntityId
+  /**
+   * Explicit award for a requested bye. Late entry uses 0 even when the
+   * configured requested-bye mode is 0.5. Missing means the configured mode.
+   */
+  readonly requestedByePointsX2?: number
 }
 
 export interface StandingsRound {

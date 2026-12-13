@@ -50,7 +50,13 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     build: {
       rollupOptions: {
-        input: resolve('src/main/index.ts')
+        input: {
+          index: resolve('src/main/index.ts'),
+          'workers/pairingWorker': resolve('src/main/workers/pairingWorker.ts')
+        },
+        output: {
+          entryFileNames: '[name].js'
+        }
       }
     }
   },

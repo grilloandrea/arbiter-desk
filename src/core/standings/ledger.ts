@@ -192,11 +192,15 @@ function buildIndividualMatch(
   }
 
   if (match.byeType !== 'NONE') {
-    const points = individualUnplayedPointsX2(
-      match.byeType,
-      config.byePointsMode,
-      gameScale
-    )
+    const points =
+      match.byeType === 'REQUESTED_BYE' &&
+      match.requestedByePointsX2 !== undefined
+        ? match.requestedByePointsX2
+        : individualUnplayedPointsX2(
+            match.byeType,
+            config.byePointsMode,
+            gameScale
+          )
     const origin: EncounterOrigin = match.byeType === 'FORFEIT' ? 'FORFEIT' : 'BYE'
     const winnerId =
       match.forfeitWinnerEntityId ??
@@ -529,13 +533,20 @@ function buildTeamMatch(
       return
     }
 
-    const award = teamUnplayedAwardX2(
-      match.byeType,
-      config.byePointsMode,
-      boardsPerTeam,
-      gameScale,
-      matchScale
-    )
+    const award =
+      match.byeType === 'REQUESTED_BYE' &&
+      match.requestedByePointsX2 !== undefined
+        ? {
+            matchPointsX2: match.requestedByePointsX2,
+            boardPointsX2: 0
+          }
+        : teamUnplayedAwardX2(
+            match.byeType,
+            config.byePointsMode,
+            boardsPerTeam,
+            gameScale,
+            matchScale
+          )
     const origin: EncounterOrigin = match.byeType === 'FORFEIT' ? 'FORFEIT' : 'BYE'
     const emptyAggregate: TeamMatchAggregate = {
       homeGamePointsX2:

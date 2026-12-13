@@ -7,8 +7,10 @@ import type {
 } from '../../src/shared/domain'
 import { DatabaseManager } from '../../src/main/db/connection'
 import { ImportService } from '../../src/main/services/importService'
+import { InProcessPairingRunner } from '../../src/main/services/pairingRunner'
 import { PlayerService } from '../../src/main/services/playerService'
 import { PreferencesService } from '../../src/main/services/preferencesService'
+import { RoundService } from '../../src/main/services/roundService'
 import { TeamService } from '../../src/main/services/teamService'
 import { TournamentService } from '../../src/main/services/tournamentService'
 import { TournamentSession } from '../../src/main/services/tournamentSession'
@@ -23,6 +25,7 @@ export interface TempWorkspace {
   readonly players: PlayerService
   readonly teams: TeamService
   readonly imports: ImportService
+  readonly rounds: RoundService
   readonly events: TournamentUpdatedEvent[]
   readonly databasePath: string
   cleanup: () => void
@@ -42,6 +45,11 @@ export function createTempWorkspace(): TempWorkspace {
   const players = new PlayerService(session, broadcast)
   const teams = new TeamService(session, broadcast)
   const imports = new ImportService(session, broadcast)
+  const rounds = new RoundService(
+    session,
+    broadcast,
+    new InProcessPairingRunner()
+  )
 
   return {
     directory,
@@ -53,6 +61,7 @@ export function createTempWorkspace(): TempWorkspace {
     players,
     teams,
     imports,
+    rounds,
     events,
     databasePath: join(directory, 'torneo.db'),
     cleanup: () => {

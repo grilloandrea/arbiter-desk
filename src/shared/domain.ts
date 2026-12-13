@@ -25,6 +25,27 @@ export type TitleCategory = 'GM' | 'IM' | 'FM' | 'CM' | 'M' | 'CN' | '1N' | '2N'
 
 export type RoundStatus = 'DRAFT' | 'PUBLISHED' | 'COMPLETED'
 
+export type GameResult =
+  | 'PENDING'
+  | '1-0'
+  | '0-1'
+  | '1/2-1/2'
+  | '1F-0F'
+  | '0F-1F'
+  | '0F-0F'
+  | 'BYE'
+
+export type MatchByeType =
+  | 'NONE'
+  | 'PAIRING_BYE'
+  | 'REQUESTED_BYE'
+  | 'FORFEIT'
+  | 'SCHEDULED_BYE'
+
+export type MatchOrigin = 'ENGINE' | 'MANUAL' | 'BERGER' | 'LATE_ENTRY' | 'ABSENCE'
+
+export type RoundWarningSeverity = 'INFO' | 'WARNING'
+
 export interface TournamentRecord {
   readonly id: string
   readonly name: string
@@ -280,6 +301,7 @@ export type TournamentUpdateScope =
   | 'STATUS'
   | 'PLAYERS'
   | 'TEAMS'
+  | 'ROUNDS'
   | 'IMPORT'
   | 'BACKUP'
   | 'RESTORE'
@@ -306,4 +328,216 @@ export type IpcResponse<T> =
 export interface MutationResult {
   readonly revision: number
   readonly tournamentId: string
+}
+
+/**
+ * Round manager read model. It is a plain serialisable projection: the renderer
+ * never receives database rows, engine objects or paths.
+ */
+export interface RoundOverview {
+  readonly roundNumber: number
+  readonly status: RoundStatus
+  readonly matchCount: number
+  readonly pendingCount: number
+  /** Stored input hash differs from the current canonical pairing input. */
+  readonly stale: boolean
+  readonly generatedAt: string | null
+  readonly publishedAt: string | null
+  readonly completedAt: string | null
+}
+
+export interface RoundWarningView {
+  readonly id: string
+  readonly code: string
+  readonly severity: RoundWarningSeverity
+  readonly message: string
+  readonly entityIds: readonly string[]
+  readonly tableNumber: number | null
+  readonly acknowledged: boolean
+}
+
+export interface RoundGameView {
+  readonly boardNumber: number
+  readonly whitePlayerId: string | null
+  readonly blackPlayerId: string | null
+  readonly whiteName: string | null
+  readonly blackName: string | null
+  readonly result: GameResult
+}
+
+export interface RoundMatchView {
+  readonly id: string
+  readonly tableNumber: number
+  readonly whiteEntityId: string
+  readonly blackEntityId: string | null
+  readonly whiteName: string
+  readonly blackName: string | null
+  readonly byeType: MatchByeType
+  readonly origin: MatchOrigin
+  readonly isManual: boolean
+  readonly whiteMatchPointsX2: number
+  readonly blackMatchPointsX2: number
+  readonly whiteBoardPointsX2: number
+  readonly blackBoardPointsX2: number
+  /** Individual matches only. Null for team matches and byes without a board. */
+  readonly result: GameResult | null
+  readonly games: readonly RoundGameView[]
+  readonly warnings: readonly RoundWarningView[]
+}
+
+export interface RoundDetailView {
+  readonly roundNumber: number
+  readonly status: RoundStatus
+  readonly engineVersion: string | null
+  readonly inputHash: string | null
+  readonly stale: boolean
+  readonly generatedAt: string | null
+  readonly publishedAt: string | null
+  readonly completedAt: string | null
+  readonly pendingCount: number
+  readonly matches: readonly RoundMatchView[]
+  readonly warnings: readonly RoundWarningView[]
+}
+
+export interface StandingTieBreakView {
+  readonly code: TieBreakCode
+  readonly value: number | null
+  readonly scale: 1 | 2 | 4
+  readonly applicable: boolean
+}
+
+export interface StandingRowView {
+  readonly entityId: string
+  readonly tpn: number
+  readonly displayName: string
+  readonly rank: number
+  readonly position: number
+  readonly exAequo: boolean
+  readonly scoreX2: number
+  readonly gamePointsX2: number
+  readonly matchPointsX2: number | null
+  readonly wins: number
+  readonly draws: number
+  readonly losses: number
+  readonly encounters: number
+  readonly tieBreaks: readonly StandingTieBreakView[]
+}
+
+export interface RoundStandingsView {
+  readonly throughRound: number | null
+  readonly rows: readonly StandingRowView[]
+  readonly warnings: readonly { readonly code: string; readonly message: string }[]
+}
+
+export interface RoundParticipantView {
+  readonly id: string
+  readonly displayName: string
+  readonly tpn: number | null
+  readonly rosterOrder: number | null
+  readonly teamId: string | null
+  readonly isActive: boolean
+  readonly isWithdrawn: boolean
+  readonly pausedRounds: readonly number[]
+  readonly entryRound: number
+  readonly scoreX2: number
+}
+
+export interface RoundManagerState {
+  readonly tournamentId: string
+  readonly revision: number
+  readonly tournamentStatus: TournamentStatus
+  readonly mode: TournamentMode
+  readonly pairingSystem: PairingSystem
+  readonly boardsPerTeam: number
+  readonly enforceBoardOrder: boolean
+  readonly totalRounds: number
+  readonly suggestedRoundNumber: number
+  readonly rounds: readonly RoundOverview[]
+  readonly detail: RoundDetailView | null
+  readonly standings: RoundStandingsView | null
+  readonly participants: readonly RoundParticipantView[]
+  /** Cached match totals that do not match a fresh calculation from source data. */
+  readonly cacheWarnings: readonly string[]
+}
+
+export interface RoundStateRequest {
+  readonly roundNumber?: number
+}
+
+export interface GenerateRoundInput {
+  readonly roundNumber: number
+  readonly regenerate?: boolean
+  /**
+   * Allows generating when the previous round is PUBLISHED with pending
+   * results. A warning is recorded; it is never the silent default.
+   */
+  readonly confirmPendingPrevious?: boolean
+  /**
+   * Allows regenerating a PUBLISHED/COMPLETED round. Existing results are
+   * destroyed and the round returns to DRAFT.
+   */
+  readonly confirmDestructive?: boolean
+}
+
+export interface DraftPairingInput {
+  readonly tableNumber: number
+  readonly whiteEntityId: string
+  readonly blackEntityId: string | null
+  readonly byeType: MatchByeType
+}
+
+export interface SaveDraftPairingsInput {
+  readonly roundNumber: number
+  readonly pairings: readonly DraftPairingInput[]
+}
+
+export interface InvertMatchInput {
+  readonly roundNumber: number
+  readonly tableNumber: number
+}
+
+export interface RoundResultInput {
+  readonly roundNumber: number
+  readonly tableNumber: number
+  readonly result: GameResult
+}
+
+export interface BoardResultInput {
+  readonly roundNumber: number
+  readonly tableNumber: number
+  readonly boardNumber: number
+  readonly result: GameResult
+}
+
+export interface MatchForfeitInput {
+  readonly roundNumber: number
+  readonly tableNumber: number
+  /** Null records a double forfeit with zero points for both sides. */
+  readonly winnerEntityId: string | null
+}
+
+export interface SaveLineupsInput {
+  readonly roundNumber: number
+  readonly tableNumber: number
+  readonly homePlayerIds: readonly (string | null)[]
+  readonly awayPlayerIds: readonly (string | null)[]
+  readonly confirmCorrection?: boolean
+}
+
+export interface AcknowledgeWarningInput {
+  readonly roundNumber: number
+  readonly warningId: string
+}
+
+export type AvailabilityAction =
+  | 'PAUSE_ROUND'
+  | 'UNPAUSE_ROUND'
+  | 'WITHDRAW'
+  | 'REACTIVATE'
+
+export interface AvailabilityInput {
+  readonly entityId: string
+  readonly action: AvailabilityAction
+  /** Required for PAUSE_ROUND and UNPAUSE_ROUND. */
+  readonly roundNumber?: number
 }

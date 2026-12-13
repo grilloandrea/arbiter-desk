@@ -6,6 +6,8 @@ import {
   FileSpreadsheet,
   Settings2,
   ShieldCheck,
+  Swords,
+  Trophy,
   Users,
   X
 } from 'lucide-react'
@@ -16,11 +18,13 @@ import { Badge, Button, Panel } from '../../components/ui'
 import { BackupsPanel } from './BackupsPanel'
 import { ImportPanel } from './ImportPanel'
 import { PlayersPanel } from './PlayersPanel'
+import { RoundManagerPanel } from './RoundManagerPanel'
 import { SettingsPanel } from './SettingsPanel'
+import { StandingsPanel } from './StandingsPanel'
 import { TeamsPanel } from './TeamsPanel'
 import { WorkspaceContext } from './workspaceContext'
 
-type Tab = 'players' | 'teams' | 'import' | 'backups' | 'settings'
+type Tab = 'rounds' | 'standings' | 'players' | 'teams' | 'import' | 'backups' | 'settings'
 
 function statusTone(status: TournamentStatus): 'neutral' | 'emerald' | 'sky' {
   if (status === 'ACTIVE') return 'emerald'
@@ -29,6 +33,8 @@ function statusTone(status: TournamentStatus): 'neutral' | 'emerald' | 'sky' {
 }
 
 const TABS: readonly { id: Tab; label: string; icon: typeof Users; teamOnly?: boolean }[] = [
+  { id: 'rounds', label: 'Turni', icon: Swords },
+  { id: 'standings', label: 'Classifica', icon: Trophy },
   { id: 'players', label: 'Giocatori', icon: Users },
   { id: 'teams', label: 'Squadre', icon: ShieldCheck, teamOnly: true },
   { id: 'import', label: 'Import', icon: FileSpreadsheet },
@@ -47,7 +53,7 @@ export function Workspace({
   notify: (message: string, tone?: 'success' | 'error') => void
   onClosed: () => void
 }): JSX.Element {
-  const [tab, setTab] = useState<Tab>('players')
+  const [tab, setTab] = useState<Tab>('rounds')
   const [busy, setBusy] = useState(false)
   const tournament = snapshot.tournament
   const status = tournament.status
@@ -202,6 +208,8 @@ export function Workspace({
             <ChevronLeft size={14} className="rotate-90" />
             Aggiorna dati dal database
           </Button>
+          {tab === 'rounds' ? <RoundManagerPanel /> : null}
+          {tab === 'standings' ? <StandingsPanel /> : null}
           {tab === 'players' ? <PlayersPanel /> : null}
           {tab === 'teams' && tournament.mode === 'TEAM' ? <TeamsPanel /> : null}
           {tab === 'import' ? <ImportPanel /> : null}

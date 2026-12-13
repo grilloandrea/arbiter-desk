@@ -62,7 +62,9 @@ Before pairing round `R`, remove:
 ### Late entry
 
 A Swiss late entrant added at round `R > 1` receives `REQUESTED_BYE` with zero points for
-every round `1..R-1`. This preserves opponent history and Buchholz consistency.
+every round `1..R-1`. This preserves opponent history and Buchholz consistency. The zero award
+is explicit and overrides the configured requested-bye mode, so a 0.5 mode cannot reward a late
+entrant for rounds played before entry.
 
 ### Requested bye
 
@@ -310,7 +312,9 @@ snapshotted, confirmed operation.
   property tests.
 - Step 4: SQLite migration, repositories, tournament/team/player services, secure IPC,
   dashboard/roster UI, CSV/XLSX import, backups and portability completed.
-- Step 5-7: round manager, projector/print and packaging.
+- Step 5: round manager, worker Swiss generation, editable drafts, warnings, team lineups,
+  keyboard results, completion/reopening, stale detection and standings UI completed.
+- Step 6-7: projector/print and packaging.
 
 ## 12. Step 2 engine implementation
 
@@ -454,6 +458,8 @@ DE, WIN and BWG from scratch, including all later rounds.
 - Individual matches carry a single `result`; team matches carry `games`, one per board.
 - A match with `byeType !== 'NONE'` derives its award from the tournament rules; stored totals
   are not trusted.
+- An optional `requestedByePointsX2` overrides the configured requested-bye award. The round
+  manager uses `0` for late-entry byes so a `0.5` requested-bye mode cannot reward them.
 - Team board colours follow the home/away parity rule: odd boards have the home team with
   White, even boards have the away team with White. `BWG` and `WIN` use the same parity.
 - A match-level forfeit requires `forfeitWinnerEntityId` when both entities are present.
@@ -481,6 +487,144 @@ DE, WIN and BWG from scratch, including all later rounds.
   GP, DE, WIN and BWG) are implemented with the custom unplayed-round rule above.
 - `WIN` is not the FIDE 2026 `WIN` definition; wins without play never increment it.
 - No score cap, VUR category, rating-based adjustment or FIDE Article 16 table is applied.
-- The engine is not yet wired to SQLite, IPC or the UI; persistence and screens arrive in
-  later steps.
-- The engine is pure and deterministic; worker execution is optional and deferred.
+- The engine is pure and deterministic. `calculateStandings` is recomputed in Main from source
+  rows; the Swiss pairing engine runs in a worker thread.
+
+## 14. Step 5 round manager implementation
+
+The round manager orchestrates the pure engines. It never duplicates their pairing or scoring
+logic: the Main service builds a plain snapshot, calls `pairRound` (Swiss) or
+`generateBergerSchedule` (round robin), persists the result and asks the standings engine to
+recompute the table from source rows.
+
+### State machine
+
+| State | Meaning | Allowed actions |
+|---|---|---|
+| `DRAFT` | Generated, unpublished | Edit pairings, invert colours, edit team lineups, regenerate, publish |
+| `PUBLISHED` | Visible, results open | Enter/correct results, correct lineups with confirmation, complete, reopen not applicable |
+| `COMPLETED` | No pending result | Reopen, correct lineups with confirmation |
+
+Round 1 publication locks TPN and roster order. A `COMPLETED` round is reopened to
+`PUBLISHED`; a `COMPLETED` tournament is reopened to `ACTIVE` when that happens.
+
+### Generation
+
+1. Require `ACTIVE`, a valid round number and no missing previous round.
+2. Normally require the previous round `COMPLETED`. If it is `PUBLISHED`, the caller must pass
+   an explicit confirmation; a `PREVIOUS_ROUND_NOT_COMPLETED` warning is persisted.
+3. Rebuild the history from source results through round `R-1`: scores, colour history,
+   opponents, last float direction, pairing-bye and forfeit-win flags, and entry round.
+4. Compute a canonical `PairingInput` and its hash.
+5. Take a verified `ROUND_GENERATION` snapshot. A failure aborts before any change.
+6. Run the Swiss engine in a worker thread, or generate the Berger round in process.
+7. Commit only if the tournament revision still matches the revision captured before the
+   worker. Otherwise return `STALE_REVISION` and write nothing.
+8. Insert/refresh the round as `DRAFT`, with `engine_version`, `input_hash`, matches, games and
+   warnings, in one transaction, then broadcast.
+
+Regenerating an existing draft replaces it. Regenerating a published/completed round requires
+explicit destructive confirmation, destroys the results and returns the round to `DRAFT`.
+
+### Swiss availability
+
+- Inactive/withdrawn participants and paused rounds leave the active pool.
+- A paused round creates a `REQUESTED_BYE` at 0 or 0.5 according to `bye_points_mode`.
+- An odd active pool creates a `PAIRING_BYE` selected by the documented eligibility rule.
+- A late entrant receives zero-point `REQUESTED_BYE` rows for every earlier round. Those rows
+  are appended at the end of the historical round without deleting existing history.
+- Entries without a stored match beyond their creation round are treated as late entrants.
+
+### Round robin
+
+- The schedule is regenerated deterministically from TPN and cycles.
+- Day-one participants define the canonical schedule. A participant added after round 1 makes
+  the schedule unreconstructable and is rejected with `ROUND_ROBIN_LATE_ENTRY`.
+- Withdrawals and pauses keep the scheduled opponent and produce a `FORFEIT` match; if both
+  sides are unavailable the match is a `NONE` match with `0F-0F` boards and zero points.
+- An odd field uses a dummy and a `SCHEDULED_BYE` at zero points.
+
+### Draft editing
+
+- A full draft payload is validated structurally and replaced atomically.
+- Blocking errors: empty payload, duplicate/invalid table, unknown entity, wrong entity type,
+  duplicate entity, self-pairing, missing opponent, invalid bye shape, unavailable entity,
+  paused entity in a normal pairing, missing available participant.
+- Manual rematches and colour issues are allowed and persisted as non-blocking warnings.
+- `saveDraftPairings` records the manual origin and preserves a team lineup when the same team
+  remains in the draft. `invertMatch` swaps home/away, rebuilds all board colours and rewrites
+  the warnings.
+- Draft changes do not change the stored `input_hash`: the hash describes the engine input,
+  not the manual output.
+
+### Warnings
+
+Warnings are persisted in `pairing_warnings` with a code, severity, entity list, table and
+message. They are visible in the UI, can be acknowledged, and never block publication.
+
+| Code | Meaning |
+|---|---|
+| `REMATCH` | A manual pairing repeats a previous opponent |
+| `COLOR_THREE_IN_A_ROW` | Three consecutive equal colours after this round |
+| `COLOR_DIFF_EXCEEDED` | Absolute colour difference exceeds 2 after this round |
+| `DOUBLE_FLOAT` | Same float direction in consecutive rounds |
+| `BYE_REPEATED` | A second pairing-allocated bye |
+| `PAIRING_BYE_ASSIGNED` | Informational pairing-bye notice |
+| `COLOR_EXCEPTION` | Last-round engine colour exception |
+| `PREVIOUS_ROUND_NOT_COMPLETED` | Next round generated with an incomplete previous round |
+
+### Team lineups
+
+- A lineup has exactly `boards_per_team` slots; each slot is a player or a vacancy.
+- Active roster players not paused for that round are selectable. Reserves are unlimited.
+- With `enforce_board_order` the selected players are sorted by `roster_order`; with free order
+  the organiser order is preserved. Drag-and-drop swaps slots in free order.
+- A vacancy becomes `1F-0F`, `0F-1F` or `0F-0F`; the UI disables results that would award a
+  win to a vacant side.
+- Pre-publication lineup changes are ordinary edits. After publication they require explicit
+  confirmation, take a snapshot and recompute the match. A changed board is reset to pending;
+  an unchanged board keeps its result.
+
+### Results and cached totals
+
+- Individual: one result per match. Team: one result per board.
+- A result save updates the game and recomputes `white/black_match_pts_x2` and
+  `white/black_board_pts_x2` from the pure scoring helpers in the same transaction.
+- The recomputed values are compared with the stored row; divergence raises
+  `SCORE_CACHE_MISMATCH` (inside the save) or `cacheWarnings` (in the read model).
+- A team match with pending boards has zero match points and its completed game points. A
+  double forfeit match awards no points.
+- `COMPLETED` is rejected while any board is `PENDING`.
+- Keyboard entry uses `1` = 1–0, `2` or `=` = ½–½, `0` = 0–1 and `F` for a keyboardable forfeit
+  picker. Arrow keys move the focus; a vacancy only accepts valid forfeits.
+
+### Corrections, reopening and stale pairings
+
+- Changing a result in a round that has any later round takes a
+  `RETROACTIVE_CORRECTION` snapshot before the save.
+- Standings are rebuilt from source rows; no cached tie-break value is authoritative.
+- Reopening `COMPLETED -> PUBLISHED` takes another snapshot and reopens the tournament if it
+  was `COMPLETED`.
+- Future rounds are not regenerated automatically. `rounds.input_hash` is compared with the
+  current canonical hash and the round is marked stale when it differs.
+- Future regeneration is an explicit, confirmed, snapshotted operation.
+
+### Worker and failure semantics
+
+- `src/main/workers/pairingWorker.ts` receives one `PairingInput` and replies with the pure
+  `PairingOutcome`.
+- `WorkerPairingRunner` spawns a worker per pairing with a 60-second guard. A missing worker
+  file falls back to the same pure function in process (useful for unit tests and source
+  layout). A worker error aborts generation without a mutation.
+- `TournamentSession.snapshotAndMutate` performs a snapshot and a guarded mutation in one queue
+  slot; `mutateGuarded` rejects a stale revision after an asynchronous worker step. Every round
+  mutation is guarded by the revision read at the start, so a concurrent change returns
+  `STALE_REVISION` instead of overwriting newer data.
+
+### Known limits
+
+- The worker must be outside or unpacked from an asar archive in the packaged app.
+- `round:getState` recomputes canonical hashes and standings on demand; stale detection is
+  O(rounds²) for very large tournaments.
+- This is a practical round manager, not a FIDE Dutch C.04.3 transposition engine or a full
+  C.07 2026 calculation.

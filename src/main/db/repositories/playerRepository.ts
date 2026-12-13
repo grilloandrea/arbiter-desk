@@ -126,6 +126,20 @@ export function deletePlayer(database: SqliteDatabase, playerId: string): void {
   database.prepare('DELETE FROM players WHERE id = ?').run(playerId)
 }
 
+export function updatePlayerAvailability(
+  database: SqliteDatabase,
+  playerId: string,
+  isActive: boolean,
+  pausedRounds: readonly number[],
+  updatedAt: string
+): void {
+  database
+    .prepare(
+      'UPDATE players SET is_active = ?, paused_rounds = ?, updated_at = ? WHERE id = ?'
+    )
+    .run(isActive ? 1 : 0, JSON.stringify(pausedRounds), updatedAt, playerId)
+}
+
 export function playerHasGames(database: SqliteDatabase, playerId: string): boolean {
   const row = database
     .prepare(

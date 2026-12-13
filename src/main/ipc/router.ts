@@ -5,13 +5,24 @@ import type { IpcResponse, TournamentUpdatedEvent } from '../../shared/domain'
 import { toIpcError } from '../errors'
 import { broadcastTournamentUpdated } from './broadcast'
 import {
+  validateAcknowledgeWarning,
+  validateAvailability,
   validateBackupInput,
+  validateBoardResult,
   validateFileName,
+  validateGenerateRound,
   validateId,
   validateImportCommit,
+  validateInvertMatch,
+  validateMatchForfeit,
   validatePlayerCreate,
   validatePlayerUpdate,
   validateReorder,
+  validateRoundNumber,
+  validateRoundResult,
+  validateRoundStateRequest,
+  validateSaveLineups,
+  validateSavePairings,
   validateStatus,
   validateTeamCreate,
   validateTeamUpdate,
@@ -20,8 +31,10 @@ import {
 } from './validation'
 import { DialogService } from '../services/dialogService'
 import { ImportService } from '../services/importService'
+import { createDefaultPairingRunner } from '../services/pairingRunner'
 import { PlayerService } from '../services/playerService'
 import { PreferencesService } from '../services/preferencesService'
+import { RoundService } from '../services/roundService'
 import { TeamService } from '../services/teamService'
 import { TournamentService } from '../services/tournamentService'
 import { TournamentSession } from '../services/tournamentSession'
@@ -59,6 +72,11 @@ export function registerIpcRouter(
   const players = new PlayerService(session, broadcast)
   const teams = new TeamService(session, broadcast)
   const imports = new ImportService(session, broadcast)
+  const rounds = new RoundService(
+    session,
+    broadcast,
+    createDefaultPairingRunner()
+  )
 
   const trusted = (sender: WebContents): void => {
     if (!isTrusted(sender)) {
@@ -227,6 +245,97 @@ export function registerIpcRouter(
       }
 
       return teams.reorder(orderedIds.map((id) => validateId(id, 'teamId')))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundGetState, (event, requestValue: unknown) =>
+    respond(() => {
+      trusted(event.sender)
+      return rounds.getState(validateRoundStateRequest(requestValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundGenerate, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return rounds.generate(validateGenerateRound(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundSavePairings, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return rounds.savePairings(validateSavePairings(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundInvertMatch, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return rounds.invertMatch(validateInvertMatch(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundPublish, (event, roundNumberValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return rounds.publish(validateRoundNumber(roundNumberValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundComplete, (event, roundNumberValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return rounds.complete(validateRoundNumber(roundNumberValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundReopen, (event, roundNumberValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return rounds.reopen(validateRoundNumber(roundNumberValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundEnterResult, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return rounds.enterResult(validateRoundResult(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundEnterBoardResult, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return rounds.enterBoardResult(validateBoardResult(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundMatchForfeit, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return rounds.matchForfeit(validateMatchForfeit(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundSaveLineups, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return rounds.saveLineups(validateSaveLineups(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundAcknowledgeWarning, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return rounds.acknowledgeWarning(validateAcknowledgeWarning(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.roundSetAvailability, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return rounds.setAvailability(validateAvailability(inputValue))
     })
   )
 

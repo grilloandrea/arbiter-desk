@@ -279,6 +279,37 @@ Arbitration warnings are non-blocking. Structural corruption errors remain block
 last open/export/import directories and is written with a temporary file plus atomic rename.
 It is never part of a tournament database and never leaves the machine.
 
+## 6.3 Round manager persistence
+
+No schema v2 is required. The Step 5 round manager uses the existing tables:
+
+- `rounds.status` implements `DRAFT -> PUBLISHED -> COMPLETED -> PUBLISHED`.
+- `rounds.engine_version` stores `0.2.0` for Swiss or `BERGER_V1` for round robin.
+- `rounds.input_hash` stores the canonical FNV-1a hash of the pure pairing input. Stale
+  detection recomputes it from source data and compares it with the stored value.
+- `matches.origin`/`is_manual` distinguish engine, Berger, late entry, absence and manual
+  draft edits.
+- `games` stores one board for individual matches and `1..boards_per_team` boards for team
+  matches. A team vacancy is a forfeit result with a null player id.
+- `matches.white_*`/`black_*` totals are a cache derived from games and the pure scoring
+  helpers. They are recomputed in the same transaction as a result or lineup change and checked
+  for divergence. They are never used as the authoritative standings source.
+- `pairing_warnings` stores non-blocking warnings with `details_json` containing the message,
+  table and entity ids. `acknowledged` is the arbiter's read receipt.
+- A late-entry requested bye is a normal `REQUESTED_BYE` match with `origin = LATE_ENTRY`.
+  The standings adapter maps that origin to an explicit zero-point
+  `requestedByePointsX2` override, so it is not confused with a configured 0.5 pause bye.
+- A team match with `bye_type = FORFEIT` stores the winner in the cached totals; the standings
+  adapter derives `forfeitWinnerEntityId` from those totals. A double forfeit is a normal match
+  with `0F-0F` boards.
+- A round-robin participant added after round 1 is rejected; the schema does not store a
+  historical schedule snapshot because the schedule is reconstructed deterministically from
+  TPN and the persisted round 1.
+
+Every mutation still increments `tournaments.revision`, appends `audit_log` and broadcasts
+only after commit. Generation and destructive regeneration take a verified snapshot first;
+retroactive result/lineup corrections use `snapshotAndMutate`.
+
 ## 7. Backup policy (implemented in Step 4)
 
 WAL mode means copying only the `.db` file can miss committed pages still present in the WAL.
@@ -294,9 +325,11 @@ Every snapshot therefore uses SQLite's Online Backup API:
 7. Only after a verified snapshot start the mutation.
 8. Abort the mutation if the snapshot fails.
 
-Mandatory snapshots: round generation/regeneration, mass import, retroactive result changes,
-backup restore, database/JSON import and destructive deletion. `TournamentSession.snapshot()`
-is the hook reserved for Step 5 round generation and retroactive corrections.
+Mandatory snapshots: round generation/regeneration, mass import, retroactive result/lineup
+changes, backup restore, database/JSON import and destructive deletion.
+`TournamentSession.snapshot()` is used by round generation/regeneration;
+`TournamentSession.snapshotAndMutate()` performs an atomic snapshot plus guarded mutation for
+retroactive corrections and lineup corrections.
 
 `backupService` never deletes unrelated files in `backups/`. A filename must match
 `arbiterdesk-*.db`; path traversal is rejected.

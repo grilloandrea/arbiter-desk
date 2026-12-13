@@ -1,17 +1,31 @@
 import { AppError } from '../errors'
 import type {
+  AcknowledgeWarningInput,
+  AvailabilityAction,
+  AvailabilityInput,
   BackupReason,
+  BoardResultInput,
   CreateBackupInput,
+  DraftPairingInput,
   DuplicateStrategy,
+  GameResult,
   Gender,
+  GenerateRoundInput,
   ImportCommitRequest,
   ImportField,
   InitialColor,
   InitialRankingRule,
+  InvertMatchInput,
+  MatchByeType,
+  MatchForfeitInput,
   PairingSystem,
   PlayerDraft,
   PlayerUpdateInput,
   ReorderInput,
+  RoundResultInput,
+  RoundStateRequest,
+  SaveDraftPairingsInput,
+  SaveLineupsInput,
   ScoringGame,
   ScoringMatch,
   TeamDraft,
@@ -446,4 +460,205 @@ export function validateFileName(value: unknown): string {
   }
 
   return name
+}
+
+const GAME_RESULTS: readonly GameResult[] = [
+  'PENDING',
+  '1-0',
+  '0-1',
+  '1/2-1/2',
+  '1F-0F',
+  '0F-1F',
+  '0F-0F',
+  'BYE'
+]
+
+const MATCH_BYE_TYPES: readonly MatchByeType[] = [
+  'NONE',
+  'PAIRING_BYE',
+  'REQUESTED_BYE',
+  'FORFEIT',
+  'SCHEDULED_BYE'
+]
+
+const AVAILABILITY_ACTIONS: readonly AvailabilityAction[] = [
+  'PAUSE_ROUND',
+  'UNPAUSE_ROUND',
+  'WITHDRAW',
+  'REACTIVATE'
+]
+
+export function validateRoundNumber(value: unknown, label = 'roundNumber'): number {
+  return integer(value, label, 1, Number.MAX_SAFE_INTEGER)
+}
+
+export function validateRoundStateRequest(value: unknown): RoundStateRequest {
+  if (value === null || value === undefined) {
+    return {}
+  }
+
+  const input = record(value, 'roundState')
+
+  return input.roundNumber === undefined || input.roundNumber === null
+    ? {}
+    : { roundNumber: validateRoundNumber(input.roundNumber) }
+}
+
+export function validateGenerateRound(value: unknown): GenerateRoundInput {
+  const input = record(value, 'generateRound')
+
+  return {
+    roundNumber: validateRoundNumber(input.roundNumber),
+    regenerate:
+      input.regenerate === undefined
+        ? false
+        : boolean(input.regenerate, 'regenerate'),
+    confirmPendingPrevious:
+      input.confirmPendingPrevious === undefined
+        ? false
+        : boolean(input.confirmPendingPrevious, 'confirmPendingPrevious'),
+    confirmDestructive:
+      input.confirmDestructive === undefined
+        ? false
+        : boolean(input.confirmDestructive, 'confirmDestructive')
+  }
+}
+
+function validateDraftPairing(value: unknown, index: number): DraftPairingInput {
+  const input = record(value, `pairings[${index}]`)
+  const byeType = input.byeType as MatchByeType
+
+  if (!MATCH_BYE_TYPES.includes(byeType)) {
+    invalid(`pairings[${index}].byeType is invalid`)
+  }
+
+  return {
+    tableNumber: integer(input.tableNumber, `pairings[${index}].tableNumber`, 1, Number.MAX_SAFE_INTEGER),
+    whiteEntityId: text(input.whiteEntityId, `pairings[${index}].whiteEntityId`, 1, 100),
+    blackEntityId:
+      input.blackEntityId === null || input.blackEntityId === undefined
+        ? null
+        : text(input.blackEntityId, `pairings[${index}].blackEntityId`, 1, 100),
+    byeType
+  }
+}
+
+export function validateSavePairings(value: unknown): SaveDraftPairingsInput {
+  const input = record(value, 'savePairings')
+
+  if (!Array.isArray(input.pairings) || input.pairings.length === 0) {
+    invalid('pairings must be a non-empty array')
+  }
+
+  return {
+    roundNumber: validateRoundNumber(input.roundNumber),
+    pairings: input.pairings.map((entry, index) => validateDraftPairing(entry, index))
+  }
+}
+
+export function validateInvertMatch(value: unknown): InvertMatchInput {
+  const input = record(value, 'invertMatch')
+
+  return {
+    roundNumber: validateRoundNumber(input.roundNumber),
+    tableNumber: integer(input.tableNumber, 'tableNumber', 1, Number.MAX_SAFE_INTEGER)
+  }
+}
+
+function validateGameResult(value: unknown, label: string): GameResult {
+  const result = value as GameResult
+
+  if (!GAME_RESULTS.includes(result) || result === 'BYE') {
+    invalid(`${label} must be PENDING, 1-0, 0-1, 1/2-1/2, 1F-0F, 0F-1F or 0F-0F`)
+  }
+
+  return result
+}
+
+export function validateRoundResult(value: unknown): RoundResultInput {
+  const input = record(value, 'roundResult')
+
+  return {
+    roundNumber: validateRoundNumber(input.roundNumber),
+    tableNumber: integer(input.tableNumber, 'tableNumber', 1, Number.MAX_SAFE_INTEGER),
+    result: validateGameResult(input.result, 'result')
+  }
+}
+
+export function validateBoardResult(value: unknown): BoardResultInput {
+  const input = record(value, 'boardResult')
+
+  return {
+    roundNumber: validateRoundNumber(input.roundNumber),
+    tableNumber: integer(input.tableNumber, 'tableNumber', 1, Number.MAX_SAFE_INTEGER),
+    boardNumber: integer(input.boardNumber, 'boardNumber', 1, Number.MAX_SAFE_INTEGER),
+    result: validateGameResult(input.result, 'result')
+  }
+}
+
+export function validateMatchForfeit(value: unknown): MatchForfeitInput {
+  const input = record(value, 'matchForfeit')
+
+  return {
+    roundNumber: validateRoundNumber(input.roundNumber),
+    tableNumber: integer(input.tableNumber, 'tableNumber', 1, Number.MAX_SAFE_INTEGER),
+    winnerEntityId:
+      input.winnerEntityId === null || input.winnerEntityId === undefined
+        ? null
+        : text(input.winnerEntityId, 'winnerEntityId', 1, 100)
+  }
+}
+
+function validateLineup(value: unknown, label: string): (string | null)[] {
+  if (!Array.isArray(value)) {
+    invalid(`${label} must be an array`)
+  }
+
+  return value.map((entry, index) =>
+    entry === null || entry === undefined
+      ? null
+      : text(entry, `${label}[${index}]`, 1, 100)
+  )
+}
+
+export function validateSaveLineups(value: unknown): SaveLineupsInput {
+  const input = record(value, 'saveLineups')
+
+  return {
+    roundNumber: validateRoundNumber(input.roundNumber),
+    tableNumber: integer(input.tableNumber, 'tableNumber', 1, Number.MAX_SAFE_INTEGER),
+    homePlayerIds: validateLineup(input.homePlayerIds, 'homePlayerIds'),
+    awayPlayerIds: validateLineup(input.awayPlayerIds, 'awayPlayerIds'),
+    confirmCorrection:
+      input.confirmCorrection === undefined
+        ? false
+        : boolean(input.confirmCorrection, 'confirmCorrection')
+  }
+}
+
+export function validateAcknowledgeWarning(value: unknown): AcknowledgeWarningInput {
+  const input = record(value, 'acknowledgeWarning')
+
+  return {
+    roundNumber: validateRoundNumber(input.roundNumber),
+    warningId: text(input.warningId, 'warningId', 1, 100)
+  }
+}
+
+export function validateAvailability(value: unknown): AvailabilityInput {
+  const input = record(value, 'availability')
+  const action = input.action as AvailabilityAction
+
+  if (!AVAILABILITY_ACTIONS.includes(action)) {
+    invalid('action must be PAUSE_ROUND, UNPAUSE_ROUND, WITHDRAW or REACTIVATE')
+  }
+
+  return {
+    entityId: text(input.entityId, 'entityId', 1, 100),
+    action,
+    roundNumber:
+      input.roundNumber === undefined || input.roundNumber === null
+        ? undefined
+        : validateRoundNumber(input.roundNumber)
+  }
 }

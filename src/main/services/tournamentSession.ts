@@ -20,6 +20,7 @@ import type {
 import { createBackup } from './backupService'
 import { exportDatabaseTo } from './backupService'
 import { CommandQueue } from './commandQueue'
+import { AppError } from '../errors'
 
 export interface MutationContext {
   readonly database: SqliteDatabase
@@ -30,6 +31,18 @@ export interface MutationContext {
 
 export interface MutationOutcome<T> extends MutationResult {
   readonly value: T
+}
+
+export interface SnapshotMutationOptions<T> {
+  readonly reason: BackupReason
+  readonly roundNumber?: number
+  /** Aborts before snapshotting if the live revision differs. */
+  readonly expectedRevision?: number
+  readonly action: string
+  readonly entityType: string | null
+  readonly entityId: string | null
+  readonly payload: unknown
+  readonly task: (context: MutationContext) => T
 }
 
 function removeDatabaseFiles(filePath: string): void {
@@ -142,61 +155,80 @@ export class TournamentSession {
   ): Promise<MutationOutcome<T>> {
     return this.queue.run(() => {
       const database = this.requireDatabase()
-      const transaction = database.transaction(() => {
-        const tournament = getTournament(database)
-        const revision = tournament.revision + 1
-        const now = new Date().toISOString()
-        const context: MutationContext = {
-          database,
-          tournamentId: tournament.id,
-          revision,
-          now
-        }
-        const value = task(context)
+      return this.executeMutation(database, action, entityType, entityId, payload, task)
+    })
+  }
 
-        if (value instanceof Promise) {
-          throw new Error('Mutation tasks must be synchronous')
-        }
+  /**
+   * Mutation guarded by a revision captured before an asynchronous step (for
+   * example the pairing worker). If anything committed in the meantime, the
+   * computed pairings are discarded instead of being written as stale data.
+   */
+  async mutateGuarded<T>(
+    expectedRevision: number,
+    action: string,
+    entityType: string | null,
+    entityId: string | null,
+    payload: unknown,
+    task: (context: MutationContext) => T
+  ): Promise<MutationOutcome<T>> {
+    return this.queue.run(() => {
+      const database = this.requireDatabase()
+      return this.executeMutation(
+        database,
+        action,
+        entityType,
+        entityId,
+        payload,
+        task,
+        expectedRevision
+      )
+    })
+  }
 
-        database
-          .prepare('UPDATE tournaments SET revision = ?, updated_at = ? WHERE id = ?')
-          .run(revision, now, tournament.id)
+  /**
+   * Creates a verified snapshot and performs a mutation in one queue slot. If
+   * the snapshot throws, no data, revision or audit row is touched.
+   */
+  async snapshotAndMutate<T>(
+    options: SnapshotMutationOptions<T>
+  ): Promise<MutationOutcome<T>> {
+    return this.queue.run(async () => {
+      const database = this.requireDatabase()
+      const tournament = getTournament(database)
 
-        appendAudit(database, {
-          tournamentId: tournament.id,
-          revision,
-          action,
-          entityType,
-          entityId,
-          payload,
-          createdAt: now
-        })
+      if (
+        options.expectedRevision !== undefined &&
+        tournament.revision !== options.expectedRevision
+      ) {
+        throw new AppError(
+          'STALE_REVISION',
+          'The tournament changed while the operation was in progress',
+          {
+            expectedRevision: options.expectedRevision,
+            actualRevision: tournament.revision
+          }
+        )
+      }
 
-        return {
-          value,
-          revision,
-          tournamentId: tournament.id
-        }
-      })
+      await this.performSnapshot(database, options.reason, options.roundNumber)
 
-      return transaction()
+      return this.executeMutation(
+        database,
+        options.action,
+        options.entityType,
+        options.entityId,
+        options.payload,
+        options.task,
+        options.expectedRevision
+      )
     })
   }
 
   async snapshot(reason: BackupReason, roundNumber?: number): Promise<BackupFile> {
-    return this.queue.run(async () => {
-      const database = this.requireDatabase()
-      const filePath = this.requireFilePath()
-      const tournament = getTournament(database)
-
-      return createBackup(
-        database,
-        filePath,
-        tournament.name,
-        reason,
-        roundNumber
-      )
-    })
+    return this.queue.run(() =>
+      this.performSnapshot(this.requireDatabase(), reason, roundNumber)
+    )
   }
 
   async exportDatabase(destinationPath: string): Promise<void> {
@@ -217,6 +249,87 @@ export class TournamentSession {
 
   async getTournament(): Promise<TournamentRecord> {
     return this.read((database) => getTournament(database))
+  }
+
+  private executeMutation<T>(
+    database: SqliteDatabase,
+    action: string,
+    entityType: string | null,
+    entityId: string | null,
+    payload: unknown,
+    task: (context: MutationContext) => T,
+    expectedRevision?: number
+  ): MutationOutcome<T> {
+    const transaction = database.transaction(() => {
+      const tournament = getTournament(database)
+
+      if (
+        expectedRevision !== undefined &&
+        tournament.revision !== expectedRevision
+      ) {
+        throw new AppError(
+          'STALE_REVISION',
+          'The tournament changed while the operation was in progress',
+          {
+            expectedRevision,
+            actualRevision: tournament.revision
+          }
+        )
+      }
+
+      const revision = tournament.revision + 1
+      const now = new Date().toISOString()
+      const context: MutationContext = {
+        database,
+        tournamentId: tournament.id,
+        revision,
+        now
+      }
+      const value = task(context)
+
+      if (value instanceof Promise) {
+        throw new Error('Mutation tasks must be synchronous')
+      }
+
+      database
+        .prepare('UPDATE tournaments SET revision = ?, updated_at = ? WHERE id = ?')
+        .run(revision, now, tournament.id)
+
+      appendAudit(database, {
+        tournamentId: tournament.id,
+        revision,
+        action,
+        entityType,
+        entityId,
+        payload,
+        createdAt: now
+      })
+
+      return {
+        value,
+        revision,
+        tournamentId: tournament.id
+      }
+    })
+
+    return transaction()
+  }
+
+  private async performSnapshot(
+    database: SqliteDatabase,
+    reason: BackupReason,
+    roundNumber?: number
+  ): Promise<BackupFile> {
+    const filePath = this.requireFilePath()
+    const tournament = getTournament(database)
+
+    return createBackup(
+      database,
+      filePath,
+      tournament.name,
+      reason,
+      roundNumber
+    )
   }
 
   private snapshotFrom(database: SqliteDatabase): TournamentSnapshot {

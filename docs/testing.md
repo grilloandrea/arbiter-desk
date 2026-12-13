@@ -27,6 +27,7 @@ npm run rebuild        # best-effort source rebuild + verified N-API fallback
 npm run rebuild:source # force @electron/rebuild (requires C++ build tools)
 npm run rebuild:node   # rebuild better-sqlite3 for the local Node ABI
 npm run smoke:main     # Electron-ABI SQLite smoke test in the OS temp dir
+npm run smoke:rounds   # round-manager integration flow
 ```
 
 ## 3. Native module ABI
@@ -147,6 +148,32 @@ path is used.
 - All integration tests create their databases under `os.tmpdir()` and remove them afterwards;
   nothing is written inside the repository.
 
+### Round manager tests (Step 5)
+
+`tests/integration/roundManager.test.ts` covers:
+
+- Swiss round 1 generation, DRAFT state, published results, completion and round 2 pairing with
+  no rematch;
+- odd fields with a pairing bye and the info warning;
+- paused participants with the configured requested-bye award;
+- late entrants with zero-point requested byes in every earlier round, including a 0.5
+  requested-bye mode (the explicit zero override is verified in the standings row);
+- manual rematch drafts allowed with a persisted `REMATCH` warning and warning acknowledgement;
+- structural duplicate entities rejected without changing the draft;
+- reopening a completed round, recalculating standings and marking a future round stale;
+- worker failure and snapshot failure leaving rounds, revision and data untouched;
+- destructive regeneration and previous-round-pending confirmation;
+- a revision change while the worker runs returning `STALE_REVISION` with no commit;
+- individual colour inversion;
+- deterministic Berger schedules, scheduled byes, withdrawal forfeits and canonical late-entry
+  rejection;
+- team colour inversion for B = 1, 4 and 7;
+- reserve-aware lineups with enforced/free order and vacancy forfeits;
+- team board results updating GP and MP in one transaction;
+- whole-match forfeit values and completion;
+- published lineup correction requiring confirmation and a snapshot;
+- cached-score divergence detection.
+
 ## 5. Smoke test guarantee
 
 `npm run smoke:main` must:
@@ -192,12 +219,15 @@ Step 4 (persistence) — implemented:
 - CSV/XLSX header mapping, invalid rows and duplicate strategies;
 - sender-role and DTO validation with ADMIN/PROJECTOR roles.
 
-Step 5 (workflow):
+Step 5 (workflow) — implemented:
 
 - draft generation, manual edits, publication, results, reopening;
+- paused, late, withdrawn and forfeit scenarios;
 - snapshot failure aborts mutation;
 - stale future-round detection;
-- keyboard result entry and focus progression.
+- worker failure and revision-change rejection without partial writes;
+- team lineups for B = 1, 4, 7 and vacancy forfeits;
+- cached GP/MP verification.
 
 Step 6 (projector/print):
 
@@ -209,7 +239,7 @@ Step 6 (projector/print):
 Step 7 (release):
 
 - installed/packaged app starts with network disabled;
-- native module loads from `asarUnpack`;
+- native module and pairing worker load from `asarUnpack`;
 - database persists after restart;
 - all PDF exports and backups work offline.
 
@@ -264,3 +294,25 @@ Node 22 and Electron 45; `npm run rebuild` verifies the Electron path, and `npm 
 checks the actual pragmas and a write/read round trip. Runtime UI verification is performed by
 launching the built Electron app with CDP and checking the preload API, CSP, local assets and
 zero remote requests.
+
+## 11. Step 5 acceptance
+
+```bash
+npm run typecheck
+npm test
+npm run smoke:rounds
+npm run build
+npm run rebuild
+npm run smoke:main
+```
+
+Expected at the time of writing: **23 test files, 191 tests passed**. The round-manager suite
+creates temporary tournaments, generates Swiss and Berger rounds, publishes them, enters
+individual and team results, edits drafts, corrects and reopens historical rounds, verifies
+snapshots and stale hashes, and checks worker/snapshot/revision failure paths without partial
+mutations. `npm run smoke:rounds` runs that flow. `npm run build` also emits
+`out/main/workers/pairingWorker.js`; the built worker was exercised directly with a plain
+pairing input. Runtime verification loads the built Electron renderer via CDP, opens a seeded
+tournament through `tournament.openRecent`, generates a round through the built worker,
+publishes it, enters a result and renders the Turni/Classifica tabs. It confirms zero console
+errors, `connect-src 'none'`, local fonts and no `require`/`process`/`Buffer` in the renderer.
