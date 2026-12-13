@@ -11,9 +11,9 @@ VegaTeam, and must not use their proprietary code or assets.
 
 Repository: `arbiter-desk`
 
-Current status: **Step 2 complete.** The pure pairing engine, ranking, BYE handling, colours,
-weighted Swiss, Berger and team-board helpers are implemented and tested. Standings, tournament
-CRUD, projector and packaging remain intentionally unimplemented.
+Current status: **Step 3 complete.** The pure pairing engine and the standings/tie-break engine
+are implemented and tested. Tournament CRUD, the operational UI, projector and packaging
+remain intentionally unimplemented.
 
 ## 2. Non-negotiable constraints
 
@@ -23,7 +23,7 @@ CRUD, projector and packaging remain intentionally unimplemented.
 - No artificial limits on players, teams, rounds or boards per team.
 - `better-sqlite3` may be loaded only in the Electron Main process.
 - Renderer has no Node.js, no SQLite and no arbitrary filesystem access.
-- All scores are stored and accumulated as integer half-points (`_x2`).
+- All game and match scores are stored and accumulated as integer half-points (`_x2`).
 - Chess engines must be deterministic, pure and testable without Electron.
 - Snapshot before every round generation/regeneration and every retroactive recalculation.
 - Manual arbitration overrides are allowed but must be visible, recorded and auditable.
@@ -74,6 +74,8 @@ Current implementation:
 - `src/shared` — IPC types and `_x2` score helpers.
 - `src/core/pairing` — pure ranking, availability/BYE, colours, weighted Swiss, Berger and
   team-board helpers.
+- `src/core/standings` — pure scoring, encounter ledger, BH/BH-C1/SB/GP/DE/WIN/BWG, group
+  partitioning and deterministic traces.
 - `src/core/utils` — deterministic compare helpers and Mulberry32 seeded PRNG.
 
 Planned architecture:
@@ -83,8 +85,8 @@ Planned architecture:
   `audit_log`, commits, then broadcasts `tournament:updated` to all windows.
 - The projector is a separate window with read-only preload; Main rejects mutations from it.
 - Pairing runs in a worker thread on a plain snapshot to avoid blocking the UI.
-- Future engine modules live under `src/core/pairing` and `src/core/standings`, with no
-  Electron, filesystem or SQLite imports.
+- Engine modules live under `src/core/pairing` and `src/core/standings`, with no Electron,
+  filesystem or SQLite imports.
 
 ## 5. Folder structure
 
@@ -94,6 +96,7 @@ scripts/              smoke-main.mjs, smoke-worker.cjs, rebuild-native.mjs, veri
 src/
   core/
     pairing/          ranking, availability, colours, matching, Swiss, Berger, team boards
+    standings/        scoring, encounters, tie-breaks, ranking, traces
     utils/            deterministic compare and seeded PRNG
     types.ts          pure engine contracts
     index.ts          public engine exports
@@ -109,7 +112,7 @@ src/
   shared/             IPC types, half-point helpers
 tests/
   unit/               pure Vitest tests
-  property/           fast-check pairing/Berger invariants
+  property/           fast-check pairing and standings invariants
   integration/        planned Step 4
 AGENTS.md
 electron.vite.config.ts
@@ -321,7 +324,12 @@ Ruleset identifiers:
 Blossom matching. It is **not** a full FIDE Dutch C.04.3 implementation.
 
 `SIMPLIFIED_C07_V1` implements BH-C1, BH, SB, GP, DE, WIN and BWG with the custom unplayed
-round rule below. It is **not** full FIDE C.07 2026.
+round rule below. It is **not** full FIDE C.07 2026 and its `WIN` is not the FIDE 2026
+definition.
+
+Tie-break values are exact integers. Primary scores, BH, BH-C1, GP and DE use `_x2`;
+individual SB and team EMGSB use `_x4` because two half-point factors can produce a quarter
+point; WIN and BWG are plain counts. No floating-point value is accumulated.
 
 ## 9. Critical business rules
 
@@ -372,14 +380,42 @@ round rule below. It is **not** full FIDE C.07 2026.
 
 ### Standings and tie-breaks
 
+- `calculateStandings(input, throughRound?)` is pure and rebuilds every value from source
+  results. It exposes rows, per-encounter ledger, tie-break contributions, ranking trace and
+  warnings.
+- Individual primary score is game points; team primary score is match points. Team game
+  points remain available through the `GP` criterion.
 - Apply configured tie-breaks in order, partitioning tied groups.
-- Non-applicable criterion is skipped, not converted to zero.
+- Non-applicable criterion is skipped, not converted to zero (`GP` individual, `DE` without
+  complete meetings).
 - Exhausted list → ex aequo; TPN only stable display.
-- Virtual opponent for every unplayed round in BH/BH-C1/SB has the participant's own final
-  score.
-- `DE` only if all tied participants have met.
-- `WIN`/`BWG` count over-the-board wins only.
+- Match-level `PAIRING_BYE`, `REQUESTED_BYE`, `SCHEDULED_BYE` and `FORFEIT`, and an individual
+  forfeit inside a normal match, use a virtual opponent with the participant's own final
+  score. A played team match keeps its real opponent even when individual boards are forfeits.
+- `DE` only if every pair in the tied group has a completed over-the-board encounter; byes,
+  virtual opponents and pending encounters do not count.
+- `WIN`/`BWG` count over-the-board wins only. Team `WIN` requires a match victory with at
+  least one over-the-board board win. Forfeit-only victories never increment them.
+- A team match with any pending board awards no match points until all boards are decided;
+  completed game points are still reported.
 - Buchholz is not recommended in round robin; warn if selected.
+- `throughRound` limits the snapshot; opponent scores are those at the end of the last
+  included round.
+
+### Standings API (Step 3)
+
+- `calculateStandings(input, throughRound?)` returns
+  `{ ok: true, result }` or `{ ok: false, error }`.
+- `StandingsInput`: `participants` (`id`, `tpn`, optional display name), `rounds` with
+  matches/results, and `config` (`mode`, game/match scales, bye mode, `boardsPerTeam`,
+  pairing system and ordered `tieBreaks`).
+- Individual matches carry `result`; team matches carry per-board `games`. A match with
+  `byeType !== 'NONE'` derives its award from the rules, not from stored totals.
+- `StandingsResult`: `rows`, `trace`, `warnings`, `throughRound`, `lastIncludedRound`,
+  `engineVersion` and `ruleset`.
+- Each row exposes rank/position/ex-aequo, primary score, game and match points, bye/forfeit
+  counts, over-the-board stats, every encounter and every configured tie-break value with
+  element-level contributions.
 
 ### Snapshots and reopening
 
@@ -409,7 +445,7 @@ round rule below. It is **not** full FIDE C.07 2026.
   better-sqlite3 + rebuild, Vitest, docs and AGENTS.md.
 - [x] **Step 2 — Pairing engine:** TPN, Swiss weighted Blossom, Berger, BYE/colour rules,
   team helpers, Vitest.
-- [ ] **Step 3 — Standings and tie-breaks:** live/final standings, BH-C1, BH, SB, GP, DE,
+- [x] **Step 3 — Standings and tie-breaks:** live/final standings, BH-C1, BH, SB, GP, DE,
   WIN, BWG, cascade recalculation, Vitest.
 - [ ] **Step 4 — Dashboard/roster/import/backup:** tournament CRUD, unlimited players/teams,
   CSV/XLSX import, snapshots and JSON/DB portability.
@@ -447,6 +483,28 @@ Only mark a step complete after its verification commands pass.
   deterministic permutation behavior.
 - `npm run build` — passed (core is pure and not yet bundled into the app).
 
+### Step 3 verification log
+
+- `npm run typecheck` — passed with `src/core/standings/**/*.ts` in the Node project.
+- `npm test` — 15 test files, 143 tests passed (unit + fast-check property).
+- Numeric BH/BH-C1 fixtures — hand-calculated four-player Swiss, including repeated opponents
+  in a double round robin and one-contribution zero handling.
+- Virtual opponents — pairing bye, requested bye, scheduled bye and individual forfeit, with
+  the participant's own final score in BH/BH-C1/SB.
+- SB and EMGSB fixtures — win, draw, loss, opponent match points and own game points, exact
+  quarter-point integers.
+- DE fixtures — applicable split, not applicable with skipped criterion, subgroup still tied
+  and continued to BH, team mini-table using match points.
+- GP/WIN/BWG fixtures — forfeit and bye exclusion, Black wins for individuals and teams.
+- Team fixtures — odd `boardsPerTeam` (3 and 5), `PAIRING_BYE` at `B / 2` game points,
+  board-colour parity and match-level forfeit.
+- Scoring fixtures — `3-1-0` game scale, `3-1-0` match scale, requested bye modes.
+- Retroactive correction — result and opponent changes recompute score, BH, SB and ranking
+  in all later rounds; no cache is reused.
+- Ex aequo — identical rows share a rank, display order follows TPN only, swapping TPNs
+  changes display position but not rank.
+- `npm run build` — passed (standings core is pure and not yet bundled into the app).
+
 ## 12. Build workflow (every step 2–7)
 
 1. Read `AGENTS.md` and the relevant docs.
@@ -458,10 +516,9 @@ Only mark a step complete after its verification commands pass.
 7. Commit with Conventional Commits and push to `origin main`.
 8. Report actual command results; never claim a failed or skipped check as passed.
 
-## 13. Known issues / limitations (Step 2)
+## 13. Known issues / limitations (Step 3)
 
 - No schema migration or tournament database exists yet; Step 4.
-- No standings or tie-break engine yet; Step 3.
 - No tournament UI; Step 4+.
 - No projector window; Step 6.
 - No installer/package configuration; Step 7.
@@ -482,3 +539,14 @@ Only mark a step complete after its verification commands pass.
   and the tests compare it against a brute-force oracle.
 - Last-round colour exceptions are enabled by default; set
   `allowLastRoundColorExceptions: false` to forbid them.
+- `SIMPLIFIED_C07_V1` implements the requested criteria (BH-C1, BH, SB, GP, DE, WIN and BWG),
+  not the complete FIDE C.07 2026 regulation. Its `WIN` is not the FIDE 2026 `WIN` definition.
+- Individual SB and team EMGSB are stored in exact `_x4` quarter-points because two
+  half-point factors can produce a quarter point. Primaries and all other scores remain `_x2`.
+- A team match with any pending board awards no match points; its completed game points are
+  still included in `GP`.
+- Team board colours, `WIN` and `BWG` rely on the home/away board-parity rule from Step 2.
+- `DE` requires a completed over-the-board encounter for every pair in the tied group; byes,
+  virtual opponents and pending encounters make it non-applicable.
+- The standings engine is pure and not yet wired to SQLite, IPC, workers or the UI; that
+  wiring belongs to Steps 4–6.

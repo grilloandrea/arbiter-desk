@@ -4,8 +4,9 @@
 
 ArbiterDesk is a Windows-first Electron desktop application for running individual and team
 chess tournaments completely offline. Step 1 establishes the runtime, security boundary,
-database foundation, tooling and documentation. Step 2 adds the pure pairing engine.
-Standings, tournament CRUD, the projector and packaging arrive in later steps.
+database foundation, tooling and documentation. Step 2 adds the pure pairing engine. Step 3
+adds the pure standings and tie-break engine. Tournament CRUD, the projector and packaging
+arrive in later steps.
 
 Non-negotiable constraints:
 
@@ -33,16 +34,16 @@ Non-negotiable constraints:
 │ Tournament services · SQLite owner · snapshots · PDF/print       │
 └───────────────┬──────────────────────────────┬──────────────────┘
                 │                              │
-       better-sqlite3                 Worker thread (Step 2)
-       one .db per tournament         pure pairing engine
+       better-sqlite3                 Worker thread (planned Step 5)
+       one .db per tournament         pure pairing/standings engine
 ```
 
 The Main process is the only process allowed to touch SQLite or native modules. Renderer
 windows call an explicit API exposed by `src/preload/index.ts`.
 
 The future projector window will have a separate read-only preload and will not be
-registered as a trusted sender for mutating IPC channels. The pairing engine will run in a
-worker thread and receive a plain, serialisable snapshot of the tournament state.
+registered as a trusted sender for mutating IPC channels. The pairing and standings engines
+will run in a worker thread and receive a plain, serialisable snapshot of the tournament state.
 
 ## 3. Current folder structure
 
@@ -68,6 +69,15 @@ arbiter-desk/
 │   │   │   ├── matching.ts
 │   │   │   ├── swiss.ts
 │   │   │   ├── teamBoards.ts
+│   │   │   └── validation.ts
+│   │   ├── standings/
+│   │   │   ├── index.ts
+│   │   │   ├── ledger.ts
+│   │   │   ├── ranking.ts
+│   │   │   ├── scoring.ts
+│   │   │   ├── standings.ts
+│   │   │   ├── tiebreaks.ts
+│   │   │   ├── types.ts
 │   │   │   └── validation.ts
 │   │   ├── utils/
 │   │   │   ├── compare.ts
@@ -100,9 +110,11 @@ arbiter-desk/
 │       └── points.ts
 ├── tests/
 │   ├── helpers/
-│   │   └── pairing.ts
+│   │   ├── pairing.ts
+│   │   └── standings.ts
 │   ├── property/
-│   │   └── pairing.property.test.ts
+│   │   ├── pairing.property.test.ts
+│   │   └── standings.property.test.ts
 │   └── unit/
 │       ├── availability.test.ts
 │       ├── berger.test.ts
@@ -111,6 +123,10 @@ arbiter-desk/
 │       ├── matching.test.ts
 │       ├── networkPolicy.test.ts
 │       ├── points.test.ts
+│       ├── standings.ranking.test.ts
+│       ├── standings.scoring.test.ts
+│       ├── standings.tiebreaks.test.ts
+│       ├── standings.validation.test.ts
 │       ├── swiss.test.ts
 │       └── teamBoards.test.ts
 ├── AGENTS.md
@@ -121,16 +137,16 @@ arbiter-desk/
 
 Planned growth, by step:
 
-- `src/core/standings`: pure score and tie-break calculators (Step 3).
 - `src/main/services`: tournament, roster, round, backup, import/export and print services.
 - `src/main/db/migrations`: embedded TypeScript migrations.
-- `src/main/workers`: pairing worker consuming the pure engine.
+- `src/main/workers`: pairing/standings worker consuming the pure engine.
 - `src/renderer/src/features`: dashboard, players, teams, rounds, standings, projector, print.
 - `src/renderer/projector.html`: second-window entry point.
 
-The Step 2 pairing engine is deliberately framework-free. `matching.ts` is the only module
-that imports `edmonds-blossom`; all other pairing modules operate on plain data. This keeps the
-engine portable to a future worker thread and testable under Node/Vitest.
+The Step 2 pairing engine and Step 3 standings engine are deliberately framework-free.
+`matching.ts` is the only module that imports `edmonds-blossom`; all other engine modules
+operate on plain data. This keeps the engines portable to a future worker thread and testable
+under Node/Vitest.
 
 ## 4. Security baseline
 
@@ -180,11 +196,12 @@ until a tournament file is opened in a later step.
 - Main process: exclusive owner of `better-sqlite3`.
 - Renderer: view models and commands only, through preload.
 - Shared module: pure types, channel names and half-point arithmetic.
-- Core engine: pure pairing computation, no I/O, no Electron and no SQLite.
-- Future worker: executes the same pure engine off the Main thread.
+- Core engine: pure pairing and standings computation, no I/O, no Electron and no SQLite.
+- Future worker: executes the same pure engines off the Main thread.
 
 All scores are represented as integer half-points (`_x2`), never accumulated as floating
-point values. See `docs/database.md`.
+point values. Individual SB and team EMGSB use exact integer quarter-points (`_x4`) because
+two half-point factors can produce a quarter point. See `docs/database.md`.
 
 ## 6.1 Pairing engine
 
@@ -203,6 +220,24 @@ The Step 2 engine is a pure library in `src/core`:
 
 A future worker can call the same `pairRound` function with a serialisable snapshot; no engine
 module needs to move or be rewritten.
+
+## 6.2 Standings engine
+
+The Step 3 engine is a pure library in `src/core/standings`:
+
+- `calculateStandings(input, throughRound?)` validates a plain tournament snapshot, rebuilds
+  the encounter ledger and primary scores, derives opponent-dependent values, applies the
+  configured tie-break order and returns rows, a ranking trace and warnings.
+- `scoring.ts` owns game/match scale conversion and the fixed bye/forfeit awards.
+- `ledger.ts` records one encounter per participant per match, including virtual opponents,
+  board counts, over-the-board wins, Black wins and pending state.
+- `tiebreaks.ts` implements BH-C1, BH, SB, GP, DE, WIN and BWG with exact integer units.
+- `ranking.ts` applies criteria only to groups still tied and assigns competition ranks.
+- The engine has no Electron, SQLite, filesystem, clock or random global dependencies. It
+  never reads a previous result from a cache, so retroactive corrections always cascade.
+
+The future worker can call `pairRound` and `calculateStandings` with the same serialisable
+snapshots used by the Main process.
 
 ## 7. Offline verification
 

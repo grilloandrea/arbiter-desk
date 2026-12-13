@@ -2,9 +2,10 @@
 
 Offline-first desktop application for individual and team chess tournaments.
 
-> **Status: Step 2 of 7 — pairing engine.** The runtime, secure IPC bridge, SQLite connection
-> layer, local font system, testing setup and pure pairing engine are in place. Standings,
-> tournament management, projector and packaging are implemented in later steps.
+> **Status: Step 3 of 7 — standings and tie-breaks.** The runtime, secure IPC bridge, SQLite
+> connection layer, local font system, testing setup, pure pairing engine and pure
+> standings/tie-break engine are in place. Tournament management, projector and packaging are
+> implemented in later steps.
 
 ## Why
 
@@ -20,6 +21,10 @@ automatic updates.
 - Pairing-allocated byes, requested byes, late entrants and paused rounds.
 - Berger round robin, single and double cycle, arbitrary field size.
 - Unlimited team boards with reserve-aware formations and board-colour inversion.
+- Live and final individual/team standings with BH-C1, BH, SB, GP, DE, WIN and BWG.
+- Deterministic virtual opponents for byes and forfeits and full cascade recalculation after
+  any historical correction.
+- Exact integer scores (`_x2`, and `_x4` for Sonneborn-Berger) with no floating point.
 - Pure TypeScript core with Vitest unit tests, fast-check properties and a brute-force
   matching oracle.
 
@@ -75,7 +80,7 @@ The project uses two explicit, versioned rulesets:
 
 - `CUSTOM_WEIGHTED_SWISS_V1` — a deterministic weighted Swiss system inspired by FIDE C.04.1,
   not a certified implementation of FIDE Dutch C.04.3.
-- `SIMPLIFIED_C07_V1` — the requested subset of FIDE C.07 tie-breaks with custom unplayed-round
-  handling, not the complete FIDE C.07 2026 regulation.
+- `SIMPLIFIED_C07_V1` — the requested BH-C1, BH, SB, GP, DE, WIN and BWG criteria with custom
+  unplayed-round handling, not the complete FIDE C.07 2026 regulation.
 
 No code or asset from Vega/VegaTeam is used. ArbiterDesk is an independent project.

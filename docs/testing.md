@@ -5,15 +5,15 @@
 | Layer | Tool | Scope |
 |---|---|---|
 | Unit | Vitest | Pure shared utilities, pairing, standings, tie-breaks |
-| Property | Vitest + fast-check (Step 2) | Matching invariants, determinism, colour constraints |
+| Property | Vitest + fast-check (Steps 2–3) | Matching/standings invariants, determinism, colour constraints |
 | Integration | Vitest + temporary SQLite files | Repositories, migrations, rollback, backup/restore |
 | Native smoke | Electron as Node | `better-sqlite3` ABI, pragmas, file persistence |
 | UI/manual | Electron | Window launch, IPC health check, projector, PDF |
 | Packaged smoke | Installed app (Step 7) | Offline startup, persistence, export, restore |
 
 Step 1 implements the first layer plus the native and manual UI smoke checks. Step 2 adds
-pure unit and property tests for the pairing engine. Database-backed integration tests begin
-in Step 4.
+pure unit and property tests for the pairing engine. Step 3 adds pure unit and property tests
+for standings and tie-breaks. Database-backed integration tests begin in Step 4.
 
 ## 2. Commands
 
@@ -108,6 +108,24 @@ covered by Node-hosted Vitest tests.
   participants, eligible byes, no rematches, colour legality, input-order determinism and
   Berger pair uniqueness.
 
+### Standings tests (Step 3)
+
+- `standings.scoring.test.ts`: game and match scales, board conversion, bye/forfeit awards,
+  requested-bye modes, team GP/MP derivation, pending-board match points and `_x2` round trip.
+- `standings.tiebreaks.test.ts`: hand-calculated BH and BH-C1, repeated opponents in a double
+  round robin, virtual opponents for every unplayed type, individual SB and team EMGSB,
+  forfeit/BYE exclusion from WIN and BWG, odd-board pairing bye and match-level forfeit.
+- `standings.ranking.test.ts`: ordered group partitioning, BH and SB ordering, DE applicable,
+  non-applicable and still-tied subgroups, team DE on match points, stable ex aequo without a
+  hidden TPN criterion, live `throughRound`, retroactive result and opponent corrections,
+  round-robin Buchholz warning and individual GP warning.
+- `standings.validation.test.ts`: duplicate participants/TPNs/rounds/tables, unknown entities,
+  invalid bye and result combinations, invalid board data, invalid configuration, future-round
+  filtering, empty inputs, two-sided forfeits, pending-encounter DE and warning hygiene.
+- `tests/property/standings.property.test.ts`: fast-check determinism, input-order
+  independence, exact integer values, BH-C1 ≤ BH, competition ranks, ex-aequo consistency and
+  half-point round trips.
+
 ## 5. Smoke test guarantee
 
 `npm run smoke:main` must:
@@ -134,12 +152,13 @@ Step 2 (pairing) — implemented:
 - team boards `B = 1, 2, 4, 7, 20`;
 - roster order with reserves and vacancies.
 
-Step 3 (standings):
+Step 3 (standings) — implemented:
 
 - independent numeric fixtures for BH, BH-C1, SB, GP, DE, WIN, BWG;
 - virtual opponents for every unplayed-round type;
-- retroactive result correction cascading through later rounds;
-- `3-1-0` scoring and team `EMGSB`;
+- retroactive result and opponent correction cascading through later rounds;
+- `3-1-0` game and match scoring and team `EMGSB`;
+- odd `boardsPerTeam` and `PAIRING_BYE` at `B / 2` game points;
 - stable ex aequo handling without hidden TPN criteria.
 
 Step 4 (persistence):
@@ -192,3 +211,15 @@ npm run build
 Expected at the time of writing: **10 test files, 85 tests passed**. The suite includes the
 fast-check property file and the brute-force matching oracle. The pairing engine is pure, so
 these tests do not require Electron or a native module rebuild.
+
+## 9. Step 3 acceptance
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+Expected at the time of writing: **15 test files, 143 tests passed**. The suite adds the
+standings unit fixtures, validation matrix and fast-check invariants. The standings engine is
+pure, so these tests do not require Electron or a native module rebuild.

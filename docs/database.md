@@ -40,6 +40,11 @@ created during Step 1.
 - Each tournament has a monotonically increasing `revision` used to invalidate renderer
   read models and to ignore stale IPC responses.
 
+Tie-break values are not persisted: the pure standings engine derives them from source results
+on every calculation. BH, BH-C1, GP and DE use `_x2`; individual SB and team EMGSB use exact
+`_x4` quarter-points; WIN and BWG are counts. Neither table nor export stores a stale
+tie-break value.
+
 Half-point mapping:
 
 | Display | Stored |

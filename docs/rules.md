@@ -197,7 +197,7 @@ new participant requires an explicit schedule reset or a new tournament.
 
 ## 9. Standings and tie-breaks
 
-Ordered list configured per tournament:
+The configured ordered list may contain:
 
 1. `BH-C1` — Buchholz Cut 1.
 2. `BH` — Buchholz total.
@@ -207,44 +207,85 @@ Ordered list configured per tournament:
 6. `WIN` — over-the-board wins.
 7. `BWG` — over-the-board wins with Black.
 
-Detailed definitions:
+`SIMPLIFIED_C07_V1` implements exactly these criteria with the custom rules below. It is
+**not** the complete FIDE C.07 2026 regulation and its `WIN` is not the FIDE 2026 `WIN`.
 
-- `BH`: sum of final scores of opponents faced.
-- `BH-C1`: `BH` excluding the lowest opponent contribution; zero or one contribution gives
-  zero.
-- Individual `SB`: for each opponent, opponent final score multiplied by points scored
-  against that opponent. A draw therefore contributes half the opponent score.
-- Team `SB` (`EMGSB` profile): opponent final match points multiplied by game points scored
-  against that opponent.
-- `GP`: total game points over all boards.
-- `DE`: mini-standings among the tied group, only if every participant in the group has
-  faced every other. For teams, the mini-standings use match points.
-- `WIN`: wins actually obtained over the board. Pairing byes, requested byes, scheduled byes
-  and forfeit wins do not increment it.
-- `BWG`: individual games won with Black over the board; for teams, the sum of individual
-  Black wins.
+### Primary scores
 
-FIDE C.07 2026 has a richer definition of `WIN` that can include wins without play. This
-application explicitly uses the custom rule above.
+- Individual: primary score = game points. `1-0.5-0` gives win 2, draw 1, loss 0 `_x2`;
+  `3-1-0` gives win 6, draw 2, loss 0 `_x2`.
+- Team: primary score = match points. `2-1-0` gives win 4, draw 2, loss 0 `_x2`;
+  `3-1-0` gives win 6, draw 2, loss 0 `_x2`. Game points remain available for `GP`.
+- Normal team match: board game points are summed per team, then match points are derived
+  from the two game-point totals (greater total wins, equal total draws, lower total loses).
+- A team match with any pending board awards no match points until all boards are decided.
+  Completed board points are still visible in `GP` and in the live encounter ledger.
+- Byes and match-level forfeits use the fixed awards documented in Section 4.
+- A live standing uses the scores at the end of the last included round for every
+  opponent-dependent value. It never mixes final-tournament scores into a partial snapshot.
+
+### Exact units
+
+- Primary scores, `BH`, `BH-C1`, `GP` and `DE` use integer half-points (`_x2`).
+- Individual `SB` and team `EMGSB` use integer quarter-points (`_x4`). This is necessary
+  because both factors are half-points and a draw can produce a quarter-point product, for
+  example opponent `1.5` × own `0.5` = `0.75`. No floating-point value is ever accumulated.
+- `WIN` and `BWG` are plain integer counts (`scale = 1`).
+- Every reported tie-break value carries its `scale`, so the UI can format it without
+  guessing.
+
+### Criterion definitions
+
+- `BH`: sum of the final primary scores of opponents faced. In a double round robin a repeated
+  opponent contributes once per encounter.
+- `BH-C1`: `BH` excluding exactly one lowest opponent contribution. Zero or one contribution
+  gives zero.
+- Individual `SB`: `sum(opponent final score × points scored against that opponent)`, stored in
+  `_x4`. A draw therefore contributes half the opponent score; a loss contributes zero.
+- Team `SB` (`EMGSB` profile): `sum(opponent final match points × game points scored against
+  that opponent)`, stored in `_x4`.
+- `GP`: total game points over all boards, including converted forfeits and the fixed
+  `boards_per_team / 2` pairing-bye award.
+- `DE`: mini-standings among the tied group. It is applicable only when every unordered pair
+  in that group has at least one completed over-the-board encounter. The mini-table uses game
+  points for individuals and match points for teams. Byes, virtual opponents and pending
+  encounters do not count as meetings. If the condition fails, the criterion is skipped and
+  the group passes unchanged to the next criterion.
+- `WIN`: individual over-the-board game wins. For teams, match victories obtained on the
+  table: the match must be won and the winning team must have at least one over-the-board
+  board win. Pairing byes, requested byes, scheduled byes, match-level forfeits and
+  forfeit-only board wins do not increment it.
+- `BWG`: individual over-the-board wins with Black. For teams, the sum of the team's players'
+  over-the-board Black wins; board colours follow the home/away parity rule. Forfeit wins do
+  not increment it.
 
 ### Unplayed rounds and virtual opponents
 
-For `BH`, `BH-C1` and `SB`, each `PAIRING_BYE`, `REQUESTED_BYE`, `SCHEDULED_BYE` and
-`FORFEIT` uses a virtual opponent whose final score equals the participant's own final
-score. The result against that virtual opponent is consistent with the points awarded in
-that round.
+For `BH`, `BH-C1` and `SB`, every match-level `PAIRING_BYE`, `REQUESTED_BYE`,
+`SCHEDULED_BYE` and `FORFEIT` uses a virtual opponent whose final score equals the
+participant's own final score. The result against that virtual opponent is consistent with the
+points awarded in that round. An individual forfeit recorded as `1F-0F`, `0F-1F` or `0F-0F`
+inside a normal match is treated as unplayed in the same way.
+
+A team match that was actually played keeps its real opponent even when some boards are
+forfeited. Only a match-level team bye or forfeit uses a virtual opponent. A pending result is
+not a virtual opponent: the real opponent is counted, the pending points are zero, and the
+encounter is flagged for debug/UI.
 
 This is the deterministic `SIMPLIFIED_C07_V1` rule. It does not implement the complete
 FIDE 2026 Article 16 score adjustments, limits or VUR categories.
 
 ### Ordering
 
-- Apply tie-breaks in configured order, partitioning only the groups still tied.
-- If a criterion is not applicable (for example `DE` with missing encounters), do not replace
-  it with zero; move to the next criterion.
+- Apply tie-breaks in the configured JSON order, partitioning only the groups still tied.
+- If a criterion is not applicable (for example `DE` with missing encounters, or `GP` in an
+  individual tournament), do not replace it with zero; move to the next criterion.
 - When the list is exhausted, keep remaining participants ex aequo. TPN is for stable display
   only and must not be presented as an additional tie-break.
-- Buchholz is not recommended for round robin; selecting it manually produces a warning.
+- Buchholz is not recommended for round robin; selecting it manually produces a warning but
+  still applies the criterion.
+- The result exposes a deterministic trace of every grouping step and a contribution list for
+  every participant, criterion and encounter.
 
 ## 10. Recalculation and reopening
 
@@ -265,7 +306,8 @@ snapshotted, confirmed operation.
 
 - Step 1: runtime, security, SQLite foundation, docs and tooling completed.
 - Step 2: pairing engine completed under `src/core/pairing`, with unit and property tests.
-- Step 3: standings and tie-break engine and tests.
+- Step 3: standings and tie-break engine completed under `src/core/standings`, with unit and
+  property tests.
 - Step 4–7: persistence, operational UI, projector/print and packaging.
 
 ## 12. Step 2 engine implementation
@@ -361,3 +403,82 @@ encoded as weighted quality criteria rather than a full bracket-by-bracket Dutch
 - The matching library is isolated in `matching.ts` and validated against a brute-force oracle
   for small graphs.
 - No FIDE Dutch certification, acceleration methods or full C.07 2026 behaviour is claimed.
+
+## 13. Step 3 engine implementation
+
+The standings engine is pure TypeScript under `src/core/standings`. It imports no Electron,
+SQLite, filesystem or network module and never calls `Math.random()`.
+
+### Public entry point
+
+```ts
+const outcome = calculateStandings(input, throughRound?);
+```
+
+- `input` contains `participants`, all `rounds` with their matches and results, and the
+  scoring/tie-break configuration.
+- `throughRound` is optional. When present, only rounds with `roundNumber <= throughRound`
+  are evaluated; opponent scores are the scores at the end of the last included round.
+- The function returns `{ ok: true, result }` or `{ ok: false, error }`.
+- `result.rows` contains rank, display position, ex-aequo flag, primary score, game points,
+  match points, encounter ledger, every configured tie-break value and its contributions.
+- `result.trace` records the score grouping and every tie-break partition step.
+- `result.warnings` is deduplicated and deterministically sorted.
+
+### Modules
+
+- `types.ts` — public input/output contracts.
+- `scoring.ts` — game and match scales, board conversion, bye/forfeit awards.
+- `validation.ts` — structural validation and live-round filtering.
+- `ledger.ts` — per-participant encounter ledger rebuilt from source results.
+- `tiebreaks.ts` — BH, BH-C1, SB, GP, DE, WIN and BWG.
+- `ranking.ts` — ordered group partitioning and competition ranks.
+- `standings.ts` — orchestration and warnings.
+
+### Calculation order
+
+1. Validate the configuration and every included round.
+2. Build the encounter ledger and all primary scores from the recorded results.
+3. Derive opponent-dependent values from those primary scores.
+4. Apply the configured criteria in order, partitioning only tied groups.
+5. Assign competition ranks and stable display positions.
+
+No value is cached between calls. Correcting a result, a bye or an opponent in any historical
+round and calling `calculateStandings` again recomputes every primary score, BH, BH-C1, SB,
+DE, WIN and BWG from scratch, including all later rounds.
+
+### Round and match contract
+
+- Individual matches carry a single `result`; team matches carry `games`, one per board.
+- A match with `byeType !== 'NONE'` derives its award from the tournament rules; stored totals
+  are not trusted.
+- Team board colours follow the home/away parity rule: odd boards have the home team with
+  White, even boards have the away team with White. `BWG` and `WIN` use the same parity.
+- A match-level forfeit requires `forfeitWinnerEntityId` when both entities are present.
+- Unknown entities, duplicate participants in a round, duplicate tables, impossible bye/result
+  combinations and invalid board data return a structured error.
+
+### Interpretations fixed by this profile
+
+- A team match with any pending board awards no match points; its completed game points are
+  still reported.
+- A team match that was actually played keeps its real opponent even when individual boards
+  are forfeits.
+- A double-forfeit board awards no points and produces a warning.
+- Individual SB and team EMGSB are stored in exact integer quarter-points because two
+  half-point factors can produce a quarter point. This is still integer arithmetic and avoids
+  floating point entirely.
+- `GP` in an individual tournament is skipped as non-applicable and reported with a warning;
+  it is not converted to zero.
+- `DE` uses only completed over-the-board encounters; byes, virtual opponents and pending
+  encounters make the criterion non-applicable for that group.
+
+### Known limits
+
+- This is not the complete FIDE C.07 2026 regulation. The requested criteria (BH-C1, BH, SB,
+  GP, DE, WIN and BWG) are implemented with the custom unplayed-round rule above.
+- `WIN` is not the FIDE 2026 `WIN` definition; wins without play never increment it.
+- No score cap, VUR category, rating-based adjustment or FIDE Article 16 table is applied.
+- The engine is not yet wired to SQLite, IPC or the UI; persistence and screens arrive in
+  later steps.
+- The engine is pure and deterministic; worker execution is optional and deferred.
