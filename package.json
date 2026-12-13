@@ -25,6 +25,7 @@
     "@fontsource/inter": "5.3.2",
     "@fontsource/jetbrains-mono": "5.3.1",
     "better-sqlite3": "13.2.0",
+    "edmonds-blossom": "1.0.0",
     "lucide-react": "1.91.0",
     "react": "18.3.1",
     "react-dom": "18.3.1"
@@ -32,6 +33,7 @@
   "devDependencies": {
     "@electron/rebuild": "4.2.1",
     "@types/better-sqlite3": "9.6.0",
+    "@types/edmonds-blossom": "1.0.4",
     "@types/node": "22.20.8",
     "@types/react": "18.3.32",
     "@types/react-dom": "18.3.7",
@@ -40,6 +42,7 @@
     "electron": "45.7.0",
     "electron-vite": "5.0.0",
     "esbuild": "0.28.2",
+    "fast-check": "4.5.0",
     "postcss": "8.5.35",
     "tailwindcss": "3.4.19",
     "typescript": "5.9.3",

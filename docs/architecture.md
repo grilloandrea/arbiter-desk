@@ -4,8 +4,8 @@
 
 ArbiterDesk is a Windows-first Electron desktop application for running individual and team
 chess tournaments completely offline. Step 1 establishes the runtime, security boundary,
-database foundation, tooling and documentation. Pairing, standings, tournament CRUD, the
-projector and packaging arrive in later steps.
+database foundation, tooling and documentation. Step 2 adds the pure pairing engine.
+Standings, tournament CRUD, the projector and packaging arrive in later steps.
 
 Non-negotiable constraints:
 
@@ -59,6 +59,21 @@ arbiter-desk/
 │   ├── smoke-worker.cjs
 │   └── verify-native.cjs
 ├── src/
+│   ├── core/
+│   │   ├── pairing/
+│   │   │   ├── availability.ts
+│   │   │   ├── berger.ts
+│   │   │   ├── colors.ts
+│   │   │   ├── initialRanking.ts
+│   │   │   ├── matching.ts
+│   │   │   ├── swiss.ts
+│   │   │   ├── teamBoards.ts
+│   │   │   └── validation.ts
+│   │   ├── utils/
+│   │   │   ├── compare.ts
+│   │   │   └── random.ts
+│   │   ├── index.ts
+│   │   └── types.ts
 │   ├── main/
 │   │   ├── db/
 │   │   │   └── connection.ts
@@ -84,9 +99,20 @@ arbiter-desk/
 │       ├── ipc.ts
 │       └── points.ts
 ├── tests/
+│   ├── helpers/
+│   │   └── pairing.ts
+│   ├── property/
+│   │   └── pairing.property.test.ts
 │   └── unit/
+│       ├── availability.test.ts
+│       ├── berger.test.ts
+│       ├── colors.test.ts
+│       ├── initialRanking.test.ts
+│       ├── matching.test.ts
 │       ├── networkPolicy.test.ts
-│       └── points.test.ts
+│       ├── points.test.ts
+│       ├── swiss.test.ts
+│       └── teamBoards.test.ts
 ├── AGENTS.md
 ├── electron.vite.config.ts
 ├── vitest.config.ts
@@ -95,13 +121,16 @@ arbiter-desk/
 
 Planned growth, by step:
 
-- `src/core/pairing`: pure initial ranking, Swiss, Berger, colour and team-board logic.
-- `src/core/standings`: pure score and tie-break calculators.
+- `src/core/standings`: pure score and tie-break calculators (Step 3).
 - `src/main/services`: tournament, roster, round, backup, import/export and print services.
 - `src/main/db/migrations`: embedded TypeScript migrations.
-- `src/main/workers`: pairing worker.
+- `src/main/workers`: pairing worker consuming the pure engine.
 - `src/renderer/src/features`: dashboard, players, teams, rounds, standings, projector, print.
 - `src/renderer/projector.html`: second-window entry point.
+
+The Step 2 pairing engine is deliberately framework-free. `matching.ts` is the only module
+that imports `edmonds-blossom`; all other pairing modules operate on plain data. This keeps the
+engine portable to a future worker thread and testable under Node/Vitest.
 
 ## 4. Security baseline
 
@@ -151,10 +180,29 @@ until a tournament file is opened in a later step.
 - Main process: exclusive owner of `better-sqlite3`.
 - Renderer: view models and commands only, through preload.
 - Shared module: pure types, channel names and half-point arithmetic.
-- Future worker: pure pairing computation, no I/O.
+- Core engine: pure pairing computation, no I/O, no Electron and no SQLite.
+- Future worker: executes the same pure engine off the Main thread.
 
 All scores are represented as integer half-points (`_x2`), never accumulated as floating
 point values. See `docs/database.md`.
+
+## 6.1 Pairing engine
+
+The Step 2 engine is a pure library in `src/core`:
+
+- `pairRound(input)` validates a plain snapshot, computes availability, assigns a
+  pairing-allocated bye when needed, and returns either a complete pairing result or a
+  structured error.
+- Round 1 uses the explicit TPN S1/S2 split. Later rounds build score groups, S1/S2 labels and
+  a weighted general graph; rematches are removed and weighted Blossom solves the matching.
+- `matching.ts` is the only module that imports `edmonds-blossom`. The wrapper checks maximum
+  cardinality, symmetry, legal edges and cost safety.
+- Berger schedules and team-board helpers are independent of the Swiss matcher.
+- The engine has no Electron, SQLite, filesystem, clock or random global dependencies. A saved
+  seed is the only randomness input.
+
+A future worker can call the same `pairRound` function with a serialisable snapshot; no engine
+module needs to move or be rewritten.
 
 ## 7. Offline verification
 

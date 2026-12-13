@@ -2,8 +2,8 @@
 
 Offline-first desktop application for individual and team chess tournaments.
 
-> **Status: Step 1 of 7 — foundations.** The runtime, secure IPC bridge, SQLite connection
-> layer, local font system, testing setup and documentation are in place. Pairing, standings,
+> **Status: Step 2 of 7 — pairing engine.** The runtime, secure IPC bridge, SQLite connection
+> layer, local font system, testing setup and pure pairing engine are in place. Standings,
 > tournament management, projector and packaging are implemented in later steps.
 
 ## Why
@@ -12,13 +12,25 @@ Tournament halls often have no reliable Internet connection. ArbiterDesk is desi
 entirely from the local machine: no accounts, no cloud, no remote fonts, no telemetry and no
 automatic updates.
 
+## Engine highlights
+
+- Deterministic initial ranking: FIDE→FSI, FSI→FIDE, FIDE-first, manual and seeded random.
+- Swiss pairing with score groups, S1/S2 labels, floater costs and weighted Blossom matching.
+- Hard no-rematch rule and colour constraints (`|colorDiff| <= 2`, no three in a row).
+- Pairing-allocated byes, requested byes, late entrants and paused rounds.
+- Berger round robin, single and double cycle, arbitrary field size.
+- Unlimited team boards with reserve-aware formations and board-colour inversion.
+- Pure TypeScript core with Vitest unit tests, fast-check properties and a brute-force
+  matching oracle.
+
 ## Stack
 
 - Electron + electron-vite + TypeScript strict
 - React 18 + Tailwind CSS + Lucide icons
 - Local fonts: `@fontsource/inter`, `@fontsource/jetbrains-mono`
 - SQLite via `better-sqlite3` in the Main process
-- Vitest for pure engine tests
+- Vitest + fast-check for pure engine tests
+- Weighted Blossom matching via `edmonds-blossom`
 - Native PDF printing through Electron in a later step
 
 ## Quick start

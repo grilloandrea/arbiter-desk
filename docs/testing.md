@@ -11,8 +11,9 @@
 | UI/manual | Electron | Window launch, IPC health check, projector, PDF |
 | Packaged smoke | Installed app (Step 7) | Offline startup, persistence, export, restore |
 
-Step 1 implements the first layer plus the native and manual UI smoke checks. Property and
-database-backed integration tests begin in Steps 2 and 4.
+Step 1 implements the first layer plus the native and manual UI smoke checks. Step 2 adds
+pure unit and property tests for the pairing engine. Database-backed integration tests begin
+in Step 4.
 
 ## 2. Commands
 
@@ -56,8 +57,9 @@ npm test
 npm run rebuild
 ```
 
-The current Step 1 Vitest suite is deliberately pure and does not load `better-sqlite3`, so it
-works regardless of which ABI is currently installed.
+The current Vitest suite is deliberately pure and does not load `better-sqlite3`, so it
+works regardless of which ABI is currently installed. The Step 2 pairing engine is fully
+covered by Node-hosted Vitest tests.
 
 `npm run smoke:main` avoids the mismatch entirely:
 
@@ -85,6 +87,27 @@ works regardless of which ABI is currently installed.
 - malformed URLs are denied;
 - non-network schemes are not treated as remote requests.
 
+### Pairing tests (Step 2)
+
+- `initialRanking.test.ts`: FIDE/FSI fallback rules, FIDE-first group, titles, accents,
+  manual order, seeded random order, team average order, fractional averages and validation.
+- `availability.test.ts`: inactive/withdrawn/paused filtering, late-entry byes, pairing-bye
+  selection, bye exhaustion and team/individual award values.
+- `colors.test.ts`: colour difference, absolute/strong/mild preferences, both-orientation
+  evaluation, hard violations and first-round alternation.
+- `matching.test.ts`: minimum-cost perfect matching, maximum cardinality, no-perfect cases,
+  deterministic edge ordering, invalid graphs and brute-force oracle comparison up to 8
+  vertices.
+- `swiss.test.ts`: round-one S1/S2, bye selection, pause/late entry integration, no rematch,
+  score-group stability, deterministic output, colour exceptions, team byes and validation.
+- `berger.test.ts`: official 3/4, 5/6 and 7/8 golden tables, odd-field byes, double-cycle
+  colour reversal and no repeated pair within a cycle.
+- `teamBoards.test.ts`: average Elo, reserves, vacancies, B = 1/2/4/7/20, home/away colours
+  and full board inversion.
+- `tests/property/pairing.property.test.ts`: fast-check invariants for coverage, unique
+  participants, eligible byes, no rematches, colour legality, input-order determinism and
+  Berger pair uniqueness.
+
 ## 5. Smoke test guarantee
 
 `npm run smoke:main` must:
@@ -101,7 +124,7 @@ It must not create `.db`, `.db-wal`, `.db-shm` or `backups/` inside the reposito
 
 ## 6. Future test matrix
 
-Step 2 (pairing):
+Step 2 (pairing) — implemented:
 
 - official Berger golden fixtures for 3–8 and larger fields;
 - no rematch, maximum coverage, deterministic output;
@@ -157,3 +180,15 @@ Step 7 (release):
 - No request to a remote host appears in Chromium logs.
 - Fonts render as Inter and JetBrains Mono, including tabular numerals.
 - Closing the window quits the application on Windows.
+
+## 8. Step 2 acceptance
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+Expected at the time of writing: **10 test files, 85 tests passed**. The suite includes the
+fast-check property file and the brute-force matching oracle. The pairing engine is pure, so
+these tests do not require Electron or a native module rebuild.

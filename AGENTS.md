@@ -11,9 +11,9 @@ VegaTeam, and must not use their proprietary code or assets.
 
 Repository: `arbiter-desk`
 
-Current status: **Step 1 implementation and local verification complete.** Repository
-publication is performed in the closing Git step. Pairing, standings, tournament CRUD,
-projector and packaging are intentionally not implemented yet.
+Current status: **Step 2 complete.** The pure pairing engine, ranking, BYE handling, colours,
+weighted Swiss, Berger and team-board helpers are implemented and tested. Standings, tournament
+CRUD, projector and packaging remain intentionally unimplemented.
 
 ## 2. Non-negotiable constraints
 
@@ -42,6 +42,8 @@ projector and packaging are intentionally not implemented yet.
 - `better-sqlite3` `13.2.0`
 - `@electron/rebuild` `4.2.1`
 - Vitest `4.1.12`
+- `fast-check` `4.5.0`
+- `edmonds-blossom` `1.0.0` + `@types/edmonds-blossom` `1.0.4`
 
 Versions are pinned exactly. `package-lock.json` is committed and must not be ignored.
 
@@ -70,6 +72,9 @@ Current implementation:
 - `src/preload/index.ts` — typed `window.arbiterDesk.getHealth()`.
 - `src/renderer` — minimal React shell; no business logic.
 - `src/shared` — IPC types and `_x2` score helpers.
+- `src/core/pairing` — pure ranking, availability/BYE, colours, weighted Swiss, Berger and
+  team-board helpers.
+- `src/core/utils` — deterministic compare helpers and Mulberry32 seeded PRNG.
 
 Planned architecture:
 
@@ -87,19 +92,24 @@ Planned architecture:
 docs/                 architecture, database, rules, testing
 scripts/              smoke-main.mjs, smoke-worker.cjs, rebuild-native.mjs, verify-native.cjs
 src/
+  core/
+    pairing/          ranking, availability, colours, matching, Swiss, Berger, team boards
+    utils/            deterministic compare and seeded PRNG
+    types.ts          pure engine contracts
+    index.ts          public engine exports
   main/
     db/               SQLite connection and future repositories/migrations
     ipc/              IPC router
     security/         network, session and sender hardening
     services/         planned Step 4+
     windows/          window factories
-    workers/          planned Step 2
+    workers/          planned Step 5 worker wiring
   preload/            contextBridge API
   renderer/           React admin shell; projector entry planned Step 6
   shared/             IPC types, half-point helpers
 tests/
   unit/               pure Vitest tests
-  property/           planned Step 2
+  property/           fast-check pairing/Berger invariants
   integration/        planned Step 4
 AGENTS.md
 electron.vite.config.ts
@@ -131,7 +141,7 @@ ABI rule:
   Visual Studio Build Tools.
 - Node-hosted database tests built from source require `npm run rebuild:node`, then
   `npm run rebuild` again for Electron.
-- Step 1 Vitest tests are pure and do not load the native module.
+- Step 1–2 Vitest tests are pure and do not load the native module.
 - `npm run smoke:main` bundles the real connection module and runs it through the Electron
   binary with `ELECTRON_RUN_AS_NODE=1`, so it always uses the Electron ABI.
 
@@ -397,7 +407,7 @@ round rule below. It is **not** full FIDE C.07 2026.
 
 - [x] **Step 1 — Foundations:** Git/GitHub, electron-vite + React + Tailwind, local fonts,
   better-sqlite3 + rebuild, Vitest, docs and AGENTS.md.
-- [ ] **Step 2 — Pairing engine:** TPN, Swiss weighted Blossom, Berger, BYE/colour rules,
+- [x] **Step 2 — Pairing engine:** TPN, Swiss weighted Blossom, Berger, BYE/colour rules,
   team helpers, Vitest.
 - [ ] **Step 3 — Standings and tie-breaks:** live/final standings, BH-C1, BH, SB, GP, DE,
   WIN, BWG, cascade recalculation, Vitest.
@@ -426,6 +436,17 @@ Only mark a step complete after its verification commands pass.
 - Development renderer (CDP) — loaded from `http://localhost:5173`, dev CSP, health IPC,
   local fonts, zero console errors.
 
+### Step 2 verification log
+
+- `npm run typecheck` — passed with `src/core/**/*.ts` included in the Node project.
+- `npm test` - 10 test files, 85 tests passed (unit + fast-check property).
+- Matching oracle — brute-force comparison for graphs up to 8 vertices, plus maximum
+  cardinality and no-perfect-matching cases.
+- Berger golden fixtures — 3/4, 5/6 and 7/8 players, odd-field byes and double cycle.
+- Pairing invariants — no rematch, unique coverage, eligible bye, colour legality,
+  deterministic permutation behavior.
+- `npm run build` — passed (core is pure and not yet bundled into the app).
+
 ## 12. Build workflow (every step 2–7)
 
 1. Read `AGENTS.md` and the relevant docs.
@@ -437,10 +458,10 @@ Only mark a step complete after its verification commands pass.
 7. Commit with Conventional Commits and push to `origin main`.
 8. Report actual command results; never claim a failed or skipped check as passed.
 
-## 13. Known issues / limitations (Step 1)
+## 13. Known issues / limitations (Step 2)
 
 - No schema migration or tournament database exists yet; Step 4.
-- No pairing or standings code; Steps 2–3.
+- No standings or tie-break engine yet; Step 3.
 - No tournament UI; Step 4+.
 - No projector window; Step 6.
 - No installer/package configuration; Step 7.
@@ -452,3 +473,12 @@ Only mark a step complete after its verification commands pass.
   vulnerabilities (`npm audit --omit=dev`).
 - Health IPC reports the database as `closed` because Step 1 opens connections only on demand.
 - `npm run smoke:main` creates and deletes a database under the OS temp directory.
+- `CUSTOM_WEIGHTED_SWISS_V1` is not FIDE Dutch C.04.3. S1/S2, floater and colour quality are
+  weighted criteria, not a full bracket-by-bracket Dutch search.
+- Weighted Blossom is O(n³) worst-case. Large fields should run in a worker in Step 5.
+- Pairing costs are safe integers; extremely large fields return `COST_OVERFLOW` rather than
+  saturating or using floating point.
+- `edmonds-blossom` is an old but isolated MIT dependency; `matching.ts` validates its output
+  and the tests compare it against a brute-force oracle.
+- Last-round colour exceptions are enabled by default; set
+  `allowLastRoundColorExceptions: false` to forbid them.

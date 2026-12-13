@@ -45,7 +45,9 @@ For teams:
 - roster order covers starters and reserves without a maximum;
 - `average_elo` is computed from the first `boards_per_team` available players, or all
   available players if the roster is smaller;
-- exact average comparison uses stored sum and count.
+- exact average comparison uses stored sum and count;
+- `RankedTeam.averageElo` accepts fractional averages, while individual Elo values must be
+  non-negative integers.
 
 TPNs become immutable after round 1 is published. Late entrants receive the next available
 TPN.
@@ -121,10 +123,11 @@ the colour history and never count as over-the-board wins in `WIN` or `BWG`.
 Cost hierarchy, highest priority first:
 
 1. rematch forbidden;
-2. absolute colour incompatibility;
-3. score difference, cross-bracket pairing and double floating;
-4. colour preference strength;
-5. deterministic lexicographic tie-break.
+2. absolute colour incompatibility (legal pass removes the edge entirely);
+3. score difference, then cross-score-group distance, then repeated float direction;
+4. same-half (S1/S1 or S2/S2) pairing inside a score group;
+5. colour preference strength;
+6. deterministic lower-TPN lexicographic tie-break.
 
 If no complete valid matching exists, the engine returns a structured error listing the
 participants and constraints involved. There is no infinite retry and no silent extra bye.
@@ -163,6 +166,8 @@ Inverting a team match swaps home/away and therefore all board colours.
 
 - `boards_per_team` is any integer `>= 1`, with no maximum.
 - Rosters include unlimited starters and reserves.
+- In `PairingPair`, `whiteEntityId` represents the home team in team mode and
+  `blackEntityId` the away team.
 - `enforce_board_order = true` preserves relative roster order when selecting a formation.
   Example: roster `[1,2,3,4,5]`, player `2` rests and player `5` enters, boards are
   `[1,3,4,5]`.
@@ -258,7 +263,101 @@ snapshotted, confirmed operation.
 
 ## 11. Implementation status
 
-- Step 1: rules documented, no pairing or standings code yet.
-- Step 2: pairing engine and tests.
+- Step 1: runtime, security, SQLite foundation, docs and tooling completed.
+- Step 2: pairing engine completed under `src/core/pairing`, with unit and property tests.
 - Step 3: standings and tie-break engine and tests.
 - Step 4–7: persistence, operational UI, projector/print and packaging.
+
+## 12. Step 2 engine implementation
+
+The engine is pure TypeScript under `src/core`. It imports no Electron, SQLite, filesystem or
+network module, and never calls `Math.random()`.
+
+### Public modules
+
+- `initialRanking.ts` — `rankPlayers`, `rankTeams`.
+- `random.ts` — FNV-1a seed hash + Mulberry32 PRNG + deterministic Fisher–Yates.
+- `validation.ts` — structured input validation.
+- `availability.ts` — active pool, synthetic requested byes, pairing-bye selection.
+- `colors.ts` — colour state, preferences, pair orientation, first-round colours.
+- `matching.ts` — minimum-cost perfect matching wrapper around weighted Blossom.
+- `swiss.ts` — `pairRound`, weighted Swiss engine and error mapping.
+- `berger.ts` — deterministic Berger schedule, single and double cycle.
+- `teamBoards.ts` — team averages, formations, board games, colour inversion.
+
+### Pairing result contract
+
+`pairRound` returns a discriminated union:
+
+- `{ ok: true, result }` with pairs, pairing bye, requested byes, warnings and engine version;
+- `{ ok: false, error }` with a code, participant ids and diagnostic details.
+
+Error codes: `INVALID_INPUT`, `BYE_ELIGIBILITY_EXHAUSTED`, `NO_VALID_PAIRING`,
+`MATCHING_FAILED`, `COST_OVERFLOW`.
+
+Requested byes are synthetic awards. The persistence layer must insert the corresponding
+`REQUESTED_BYE` matches/games when it consumes the result. Late-entry awards are emitted only
+when `entryRound === currentRound`, so they are not duplicated on later rounds.
+
+### Weighted Swiss details
+
+- Round 1: TPN order, S1/S2 split, index pairing, first-round colour rule.
+- Later rounds: score descending, TPN ascending, score groups with S1/S2 labels.
+- All legal edges are built before matching. Rematches are omitted.
+- Edges whose best orientation violates `|colorDiff| <= 2` or the no-three-in-a-row rule are
+  omitted from the first matching pass.
+- If the first pass has no perfect matching and this is the final round (and exceptions are
+  enabled), a second pass includes colour-violating edges. Violation count is the highest
+  priority in that pass, so the engine minimises the number of exceptions before quality.
+- The matching wrapper converts costs to positive weights and invokes
+  `edmonds-blossom` with `maxCardinality = true`. It checks symmetry, uniqueness, cardinality
+  and edge validity before returning a result.
+- Cost encoding is lexicographic using dynamic integer buckets: score gap, score-group gap,
+  double-float penalty, same-half penalty, colour preference, lower-TPN tie. Costs are checked
+  against `Number.MAX_SAFE_INTEGER`; the engine returns `COST_OVERFLOW` rather than silently
+  saturating or using floating point.
+- Table numbers are assigned after matching by score sum descending, then smallest TPN, then
+  white id. The output is independent of the input array order.
+
+This is **not** the FIDE Dutch C.04.3 transposition/exchange algorithm. S1/S2 and floaters are
+encoded as weighted quality criteria rather than a full bracket-by-bracket Dutch search.
+
+### Colour details
+
+- History contains over-the-board games only; byes and forfeits must not be included.
+- Preference strength: absolute 3, strong 2, mild 1, none 0.
+- Pair orientation is chosen by fewest hard violations, then lowest preference penalty, then
+  greatest colour recency, then lower white TPN.
+- First round: higher TPN receives `initialColor` on odd tables and the opposite colour on even
+  tables.
+- Last-round exceptions are warnings named `COLOR_EXCEPTION`; no exception is possible outside
+  the final round unless the caller modifies the ruleset.
+
+### Team details
+
+- `whiteEntityId` is the home team and `blackEntityId` the away team.
+- Home has White on odd boards, away on even boards.
+- `selectTeamFormation` chooses exactly `B` slots; missing slots become forfeits.
+- With enforced order, a selected subset is sorted by `rosterOrder`; with free order, the
+  organiser-supplied order is preserved.
+- `invertTeamGames` swaps every board colour and mirrors decisive/forfeit results.
+- Team pairing-byes award 2 match points plus `B / 2` game points, represented as
+  `pointsX2 = 4`, `boardPointsX2 = B`.
+
+### Berger details
+
+- Highest slot is fixed; remaining slots rotate with step `m / 2` modulo `m - 1`, where `m` is
+  the even slot count (a dummy is added for odd fields).
+- Official golden fixtures cover 3/4, 5/6 and 7/8 players.
+- Single cycle keeps the official round order.
+- Double cycle swaps the final two rounds of the first cycle, then appends the same cycle with
+  colours reversed.
+- The generator supports any participant count and emits `SCHEDULED_BYE` with zero points.
+
+### Known limits
+
+- Weighted Blossom is O(n³) in the worst case; large fields should run in a worker in Step 5.
+- Very large fields can exceed the safe integer cost range; this is reported explicitly.
+- The matching library is isolated in `matching.ts` and validated against a brute-force oracle
+  for small graphs.
+- No FIDE Dutch certification, acceleration methods or full C.07 2026 behaviour is claimed.
