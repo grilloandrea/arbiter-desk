@@ -155,7 +155,8 @@ ABI rule:
   Visual Studio Build Tools.
 - Node-hosted database tests built from source require `npm run rebuild:node`, then
   `npm run rebuild` again for Electron.
-- Step 1–2 Vitest tests are pure and do not load the native module.
+- Step 1–3 Vitest tests are pure; Step 4 integration tests load `better-sqlite3` on temporary
+  files and use the ABI-stable Node-API prebuild.
 - `npm run smoke:main` bundles the real connection module and runs it through the Electron
   binary with `ELECTRON_RUN_AS_NODE=1`, so it always uses the Electron ABI.
 
