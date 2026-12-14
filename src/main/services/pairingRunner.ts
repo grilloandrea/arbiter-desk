@@ -22,6 +22,29 @@ interface WorkerReply {
 }
 
 /**
+ * electron-builder unpacks the pairing worker and its shared chunk from the
+ * ASAR archive. Node worker_threads cannot execute an entry point inside an
+ * ASAR file, so packaged builds resolve the sibling `app.asar.unpacked` copy.
+ */
+export function resolveWorkerFile(baseDirectory: string): string {
+  const bundled = join(baseDirectory, 'workers', 'pairingWorker.js')
+  const unpacked = bundled.replace(
+    /app\.asar([\\/])/,
+    'app.asar.unpacked$1'
+  )
+
+  if (unpacked !== bundled && existsSync(unpacked)) {
+    return unpacked
+  }
+
+  return bundled
+}
+
+export function defaultPairingWorkerFile(): string {
+  return resolveWorkerFile(__dirname)
+}
+
+/**
  * Runs the pure Swiss engine in a worker thread so a large field never blocks
  * the Main event loop. A missing compiled worker (unit tests, source layout)
  * falls back to the same pure function in process.
@@ -30,7 +53,7 @@ export class WorkerPairingRunner implements PairingRunner {
   private readonly fallback = new InProcessPairingRunner()
 
   constructor(
-    private readonly workerFile = join(__dirname, 'workers', 'pairingWorker.js'),
+    private readonly workerFile = defaultPairingWorkerFile(),
     private readonly timeoutMs = 60_000
   ) {}
 

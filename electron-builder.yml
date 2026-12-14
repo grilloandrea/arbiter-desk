@@ -1,0 +1,55 @@
+appId: com.arbiterdesk.app
+productName: ArbiterDesk
+copyright: Copyright © 2026 ArbiterDesk contributors
+publish: null
+
+directories:
+  output: release
+  buildResources: resources
+
+files:
+  - out/**/*
+  - package.json
+  - "!out/**/*.map"
+  - "!out/main/.step6-*"
+
+asar: true
+
+# Native addons and worker_threads entry points must live outside app.asar.
+# Main resolves the better-sqlite3 prebuild explicitly from app.asar.unpacked
+# and the pairing worker from the sibling app.asar.unpacked/out/main tree.
+asarUnpack:
+  - node_modules/better-sqlite3/**
+  - "**/*.node"
+  # The unpacked pairing worker resolves its pure dependency from node_modules.
+  - node_modules/edmonds-blossom/**
+  - out/main/workers/**
+  - out/main/chunks/**
+
+# The Electron ABI is prepared by `npm run rebuild` (source build through
+# @electron/rebuild or the verified Node-API prebuild before packaging).
+npmRebuild: false
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  icon: resources/icon.ico
+  executableName: ArbiterDesk
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: ArbiterDesk
+  deleteAppDataOnUninstall: false
+  artifactName: ArbiterDesk-Setup-${version}-${arch}.${ext}
+
+portable:
+  artifactName: ArbiterDesk-Portable-${version}-${arch}.${ext}

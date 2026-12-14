@@ -1,8 +1,62 @@
 import Database from 'better-sqlite3'
-import { mkdirSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { existsSync, mkdirSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 
 export type SqliteDatabase = Database.Database
+
+export interface NativeBindingLookup {
+  readonly resourcesPath?: string
+  readonly cwd: string
+  readonly platform?: NodeJS.Platform
+  readonly arch?: string
+}
+
+/**
+ * Resolves the better-sqlite3 Node-API prebuild explicitly. In a packaged app
+ * the native binary lives outside the ASAR archive (asarUnpack) and this path
+ * is passed to better-sqlite3 as `nativeBinding`, so Electron never tries to
+ * dlopen a `.node` file from inside `app.asar`. In development and tests the
+ * local `node_modules` prebuild is used.
+ */
+export function resolveNativeBindingPath(lookup: NativeBindingLookup): string | null {
+  const platform = lookup.platform ?? process.platform
+  const arch = lookup.arch ?? process.arch
+  const addon = `${platform}-${arch}.node`
+
+  if (lookup.resourcesPath !== undefined && lookup.resourcesPath !== '') {
+    const unpacked = join(
+      lookup.resourcesPath,
+      'app.asar.unpacked',
+      'node_modules',
+      'better-sqlite3',
+      'prebuilds',
+      addon
+    )
+
+    if (existsSync(unpacked)) {
+      return unpacked
+    }
+  }
+
+  const local = join(
+    lookup.cwd,
+    'node_modules',
+    'better-sqlite3',
+    'prebuilds',
+    addon
+  )
+
+  return existsSync(local) ? local : null
+}
+
+export function currentNativeBindingPath(): string | null {
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string })
+    .resourcesPath
+  return resolveNativeBindingPath({
+    ...(typeof resourcesPath === 'string' ? { resourcesPath } : {}),
+    cwd: process.cwd()
+  })
+}
 
 export interface ConnectionState {
   readonly foreignKeys: boolean
@@ -31,7 +85,11 @@ export function openTournamentDatabase(filePath: string): SqliteDatabase {
 
   mkdirSync(dirname(absolutePath), { recursive: true })
 
-  const database = new Database(absolutePath)
+  const nativeBinding = currentNativeBindingPath()
+  const database =
+    nativeBinding === null
+      ? new Database(absolutePath)
+      : new Database(absolutePath, { nativeBinding })
 
   try {
     database.pragma('foreign_keys = ON')

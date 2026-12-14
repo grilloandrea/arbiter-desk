@@ -5,10 +5,15 @@
 - One SQLite file per tournament.
 - File extension: `.db`.
 - SQLite is accessed exclusively from the Electron Main process through `better-sqlite3`.
-- The future user flow will open a file, create a new file, or import a copy. A tournament
-  database is never stored inside the application bundle or the repository.
+- The user creates, opens or imports a tournament `.db` through native dialogs in Main. A
+  tournament database is never stored inside the application bundle, the asar archive or the
+  repository; in packaged builds it is written only to a user-writable location chosen by the
+  organiser (and `backups/` is created next to it in that same writable directory).
+- `preferences.json` and `projector.json` live in Electron `userData`
+  (`%APPDATA%\ArbiterDesk` in packaged Windows builds), never in the installation folder or
+  inside `app.asar`.
 - Backups are written next to the database in a `backups/` directory and are excluded from
-  Git.
+  Git. Installers, build outputs and test databases are ignored by Git as well.
 
 ## 2. Implemented connection settings
 
@@ -278,6 +283,10 @@ Arbitration warnings are non-blocking. Structural corruption errors remain block
 `userData/preferences.json` stores recent tournaments (opaque recent ids and display paths),
 last open/export/import directories and is written with a temporary file plus atomic rename.
 It is never part of a tournament database and never leaves the machine.
+`userData/projector.json` stores projector bounds, selected display/fullscreen, view, round,
+standings quick filter, theme and auto-scroll settings; it is display state only, written by
+the same temp-file + atomic-rename pattern, and requires no schema migration. In packaged
+Windows builds `userData` resolves to `%APPDATA%\ArbiterDesk`.
 
 ## 6.3 Round manager persistence
 
@@ -310,10 +319,11 @@ Every mutation still increments `tournaments.revision`, appends `audit_log` and 
 only after commit. Generation and destructive regeneration take a verified snapshot first;
 retroactive result/lineup corrections use `snapshotAndMutate`.
 
-## 7. Backup policy (implemented in Step 4)
+## 7. Backup policy (implemented in Step 4, verified packaged in Step 7)
 
 WAL mode means copying only the `.db` file can miss committed pages still present in the WAL.
-Every snapshot therefore uses SQLite's Online Backup API:
+Every snapshot therefore uses SQLite's Online Backup API inside the tournament's writable
+directory (never inside the installation, asar or source repository):
 
 1. Serialise the operation through the single-writer queue.
 2. Create `backups/` next to the tournament database.
@@ -371,3 +381,22 @@ broadcast with scope `RESTORE`.
 - Teams are created or updated from a `teamName` column; players receive the next roster order
   or TPN when the file omits it. Team Elo averages are recalculated at the end of the
   transaction.
+
+## 10. Packaged schema and native storage (Step 7)
+
+- Migrations are TypeScript modules embedded in the Main bundle (`out/main/index.js`); applying
+  pending migrations and verifying `schema_migrations`/`user_version` runs identically in
+  development and packaged builds with no runtime read from a source path or asar path.
+- `better-sqlite3` is external to the electron-vite Main bundle and installed under
+  `node_modules/better-sqlite3` with its ABI-stable Node-API prebuilds. In the packaged app,
+  `electron-builder.yml` unpacks the whole module and all `*.node` files to
+  `resources/app.asar.unpacked`. `src/main/db/connection.ts` resolves
+  `prebuilds/<platform>-<arch>.node` from that unpacked tree and passes it explicitly as
+  `nativeBinding`; development/test runs fall back to local `node_modules`. The package is never
+  rebuilt for Node inside the packaged artifact; `npm run rebuild` verifies/prepares the Electron
+  ABI before `npm run build`/`npm run dist`.
+- `app:health` returns `packaged`, `nativeModulePath` and `pairingWorkerPath` (read-only
+  diagnostics). `npm run smoke:packaged` asserts the paths start with
+  `resources/app.asar.unpacked`, exist on disk and are used by a working open database.
+- The schema, WAL/WAL-SHM sidecars, backups, JSON portability format and `_x2`/`_x4` score
+  conventions are unchanged from schema v1; Step 7 adds no migration.

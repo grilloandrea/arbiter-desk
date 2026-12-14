@@ -9,7 +9,7 @@
 | Integration | Vitest + temporary SQLite files | Repositories, migrations, rollback, backups, import/export |
 | Native smoke | Electron as Node | `better-sqlite3` ABI, pragmas, file persistence |
 | UI/manual | Electron | Window launch, IPC health check, projector, PDF |
-| Packaged smoke | Installed app (Step 7) | Offline startup, persistence, export, restore |
+| Packaged smoke | Packaged Windows app (Step 7) | Offline startup, native/worker unpacking, persistence, export, restore, projector |
 
 Step 1 implements the first layer plus the native and manual UI smoke checks. Step 2 adds
 pure unit and property tests for the pairing engine. Step 3 adds pure unit and property tests
@@ -19,15 +19,20 @@ typed IPC validation and sender-role checks. UI/projector checks remain manual o
 ## 2. Commands
 
 ```bash
-npm run typecheck      # strict TypeScript, Main/preload/shared and renderer
-npm test               # Vitest run
-npm run test:watch     # Vitest watch mode
-npm run build          # electron-vite production bundles
-npm run rebuild        # best-effort source rebuild + verified N-API fallback
-npm run rebuild:source # force @electron/rebuild (requires C++ build tools)
-npm run rebuild:node   # rebuild better-sqlite3 for the local Node ABI
-npm run smoke:main     # Electron-ABI SQLite smoke test in the OS temp dir
-npm run smoke:rounds   # round-manager integration flow
+npm run typecheck        # strict TypeScript, Main/preload/shared and renderer
+npm test                 # Vitest run (unit + property + integration)
+npm run test:unit        # unit + property tests only
+npm run test:integration # integration tests on temporary SQLite files
+npm run test:watch       # Vitest watch mode
+npm run build            # electron-vite production bundles
+npm run rebuild          # best-effort source rebuild + verified N-API fallback
+npm run rebuild:source   # force @electron/rebuild (requires C++ build tools)
+npm run rebuild:node     # rebuild better-sqlite3 for the local Node ABI
+npm run dist             # rebuild + build + electron-builder NSIS/portable (--publish never)
+npm run smoke:main       # Electron-ABI SQLite smoke test in the OS temp dir
+npm run smoke:rounds     # round-manager integration flow
+npm run smoke:step6      # projector runtime + all PDF exports (build first)
+npm run smoke:packaged   # offline smoke against release/win-unpacked/ArbiterDesk.exe
 ```
 
 ## 3. Native module ABI
@@ -46,9 +51,26 @@ The project supports both paths:
 
 The standard application flow is:
 
-1. `npm install`
+1. `npm ci`
 2. `npm run rebuild` — source rebuild when possible, otherwise verified N-API prebuild.
 3. `npm run dev` or `npm run build && npm start`.
+4. `npm run dist` — runs `npm run rebuild` again, builds, then runs
+   `electron-builder --win --publish never` with `npmRebuild: false` so electron-builder does
+   not replace the verified module. The packaged app explicitly loads the Node-API prebuild
+   from `resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/<platform>-<arch>.node`
+   as `nativeBinding`; `app:health` reports that path for `smoke:packaged` to verify.
+5. `npm run smoke:packaged` — launches the packaged app in offline conditions and proves the
+   unpacked module and worker load and persist data across restart.
+
+When to run which rebuild:
+
+- `npm run rebuild:node` — only after a source build was made for the system Node ABI and
+  Node-hosted tests/tools must open SQLite from Node (the shipped Node-API prebuild is already
+  ABI-stable, so this is normally unnecessary on this machine).
+- `npm run rebuild` — before launching Electron or running `npm run dist`; attempts
+  `@electron/rebuild` and otherwise verifies the prebuild under Electron.
+- `npm run rebuild:source` — on a machine with Visual Studio Build Tools/C++ workload to force
+  a source build for Electron.
 
 If a Node-hosted integration test needs to open a database directly after a source rebuild
 for Electron:
@@ -206,6 +228,64 @@ path is used.
 - All test PDFs, harness bundles and userData stay under the OS temporary directory and are
   removed; none are written inside the repository.
 
+### Packaging and release tests (Step 7)
+
+- `tests/unit/packagingPaths.test.ts`: native binding lookup prefers
+  `resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/<platform>-<arch>.node`
+  when present, falls back to local `node_modules` in development/tests, returns `null` for
+  missing platform binaries, and `resolveWorkerFile` rewrites an `app.asar/out/main` base to
+  the sibling `app.asar.unpacked` worker only when that file exists.
+- `tests/integration/exampleTournament.test.ts`: `examples/demo-tournament.json` contains no
+  e-mail/URL text, uses only fictional players ("Giocatore Uno"…), validates as
+  `arbiterdesk-tournament` schema v1 with `CUSTOM_WEIGHTED_SWISS_V1`/`SIMPLIFIED_C07_V1`,
+  imports atomically into a temporary `.db`, and yields 8 players, 2 completed rounds and no
+  pending games.
+- `npm run smoke:packaged` (requires `npm run dist` or `electron-builder --dir`):
+  - launches `release/win-unpacked/ArbiterDesk.exe` with `--remote-debugging-port`,
+    `--user-data-dir` under the OS temp directory, `--host-resolver-rules=MAP * ~NOTFOUND`,
+    dead HTTP(S)/ALL proxy env vars and `HTTP_PROXY` offline simulation; temporary
+    `preferences.json` preseeded with temp last directories keeps any dialog navigation inside
+    the smoke tree;
+  - verifies `app:health`: `packaged: true`, `offline: true`, Electron 45.7.0,
+    `nativeModulePath` under `resources/app.asar.unpacked/.../win32-x64.node` (exists) and
+    `pairingWorkerPath` under `resources/app.asar.unpacked/out/main/workers/pairingWorker.js`
+    (exists), and that `resources/app.asar` exists;
+  - checks the real packaged admin renderer has production CSP `connect-src 'none'`, only
+    `file://` resources and zero HTTP(S)/WebSocket requests (also via CDP `Network` events);
+  - drives real native Save/Open dialogs using Win32 activation (`AttachThreadInput` /
+    `SetForegroundWindow` on the `#32770` dialog) plus clipboard paste and Enter: creates a
+    fictional individual Swiss tournament `.db` in a
+    temp folder, creates 2 players through IPC, imports 6 more from CSV,
+    generates/publishes/completes rounds 1–2 through the unpacked Swiss worker with no
+    rematches, enters results and verifies 8 standings rows, six tie-break columns, exact
+    half-point sum (16), manual backup creation and SQLite `quick_check`;
+  - opens the packaged projector window and verifies read-only preload keys, no
+    `window.arbiterDesk`/Node globals, CSP, local file:// stylesheets/fonts, filtered standings
+    header with absolute position, zero console errors, and persisted
+    `userData/projector.json` theme/view/filter;
+  - exports all five individual PDF kinds (roster, pairings, score sheets, filtered standings,
+    landscape crosstable) and a team pairings PDF through hidden `PRINT` page + native save
+    dialogs; checks `%PDF-`, size > 1000 bytes and A4 landscape MediaBox for crosstable;
+  - exports JSON through a native save dialog and verifies schema/tables/players/rounds;
+  - reopens completed round 1, corrects a historical result (retroactive snapshot), restores
+    the earlier manual backup and verifies round 1 is completed with the original result and
+    standings recomputed; closes the tournament;
+  - creates a team tournament with `boardsPerTeam = 6` (B > 4) and four teams of 7 players
+    (reserve), saves a lineup including the reserve, checks reserve on board 6 with home/away
+    board-colour parity, inverts the team match (home/away and all 6 board colours swap),
+    publishes, enters board results, completes round 1, verifies 4 team standings rows, match
+    points and tie-breaks, and exports a team PDF;
+  - closes the app gracefully, relaunches with the same temp `userData`, reopens both
+    tournaments from persisted recent ids, verifies round/results/standings/team B=6/28 players
+    and projector.json persisted across restart, and checks Main logs have no
+    `ERR_FILE_NOT_FOUND`, `NODE_MODULE_VERSION`/ABI mismatch, module/load failures or remote
+    HTTP(S) lines; asserts no `.db/.db-wal/.db-shm` appeared under `release/win-unpacked`;
+  - all generated DBs, PDFs, JSON, backups, harness files and temp userData/preferences are
+    deleted in `finally`; nothing is left in the repository.
+- `npm run dist` generates (but does not commit) `release/ArbiterDesk-Setup-0.1.0-x64.exe` and
+  `release/ArbiterDesk-Portable-0.1.0-x64.exe`; electron-builder output, `release/` and `out/`
+  stay ignored by Git.
+
 ## 5. Smoke test guarantee
 
 `npm run smoke:main` must:
@@ -269,12 +349,19 @@ Step 6 (projector/print) — implemented:
 - long names, many participants, ties, double round robin, B=20 and quick filters;
 - live projector update from an Admin result commit and close/reopen snapshot recovery.
 
-Step 7 (release):
+Step 7 (release) — implemented:
 
-- installed/packaged app starts with network disabled;
-- native module and pairing worker load from `asarUnpack`;
-- database persists after restart;
-- all PDF exports and backups work offline.
+- packaged executable starts with hostname resolution/proxy disabled and zero HTTP(S) requests;
+- native module (explicit `nativeBinding`) and pairing worker resolve to and load from
+  `app.asar.unpacked`; health diagnostics report the exact paths;
+- database, backups and preferences persist in user-writable temp locations after restart;
+- native Save/Open dialogs (driven by Win32 activation + clipboard/SendKeys), all five
+  individual PDFs + team PDF, JSON export, backup/restore, historical result reopening and
+  projector window work in the packaged build.
+
+Manual desktop checks still recommended: click through the NSIS installer wizard/uninstaller
+and launch the portable one-file executable once; verify physical second-monitor fullscreen
+placement and visually inspect printed PDFs. These are not automated in `smoke:packaged`.
 
 ## 7. Manual acceptance checklist (Step 1)
 

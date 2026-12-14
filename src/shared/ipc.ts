@@ -116,6 +116,11 @@ export interface HealthInfo {
   readonly nodeVersion: string
   readonly platform: string
   readonly offline: true
+  readonly packaged: boolean
+  /** Absolute path of the Node-API addon selected by Main (unpacked in packaged builds). */
+  readonly nativeModulePath: string | null
+  /** Absolute path of the pairing worker entry point (unpacked in packaged builds). */
+  readonly pairingWorkerPath: string
   readonly database: DatabaseHealth
 }
 

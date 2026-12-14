@@ -11,17 +11,22 @@ VegaTeam, and must not use their proprietary code or assets.
 
 Repository: `arbiter-desk`
 
-Current status: **Step 6 complete.** The pure pairing and standings engines, SQLite migration,
+Current status: **Step 7 complete.** The pure pairing and standings engines, SQLite migration,
 Main services, secure IPC, dashboard, roster/team management, CSV/XLSX import, backups,
-portability, the operational round manager, the read-only synchronized projector window and
-native A4 PDF documents (roster, pairings, score sheets, standings, crosstable) are
-implemented and tested. Packaging remains intentionally unimplemented (Step 7).
+portability, the operational round manager, the read-only synchronized projector window,
+native A4 PDF documents (roster, pairings, score sheets, standings, crosstable), Windows
+electron-builder packaging (NSIS per-user + portable, unpacked native/worker paths), offline
+packaged smoke and portfolio documentation are implemented and tested.
 
 ## 2. Non-negotiable constraints
 
-- 100% offline: no remote API, CDN, font, telemetry, crash reporter, update service or
-  external asset.
-- Local SQLite database per tournament, copyable as a single file.
+- 100% offline: no remote API, CDN, font, telemetry, crash reporter, update service,
+  auto-updater or external asset. Packaging has `publish: null` and uses `--publish never`.
+- Local SQLite database per tournament, copyable as a single file; in packaged builds
+  databases, `backups/`, `preferences.json` and `projector.json` live only in user-writable
+  directories, never in the installation folder or `app.asar`.
+- `better-sqlite3` and the pairing worker load from `resources/app.asar.unpacked` in packaged
+  builds; release/installer artifacts are never committed.
 - No artificial limits on players, teams, rounds or boards per team.
 - `better-sqlite3` may be loaded only in the Electron Main process.
 - Renderer has no Node.js, no SQLite and no arbitrary filesystem access.
@@ -50,6 +55,7 @@ implemented and tested. Packaging remains intentionally unimplemented (Step 7).
 - `edmonds-blossom` `1.0.0` + `@types/edmonds-blossom` `1.0.4`
 - `papaparse` `5.7.1` + `@types/papaparse` `5.5.3`
 - `xlsx` `0.18.5`
+- `electron-builder` `26.18.0` (devDependency, Windows x64 NSIS + portable packaging)
 
 Versions are pinned exactly. `package-lock.json` is committed and must not be ignored.
 
@@ -70,16 +76,22 @@ Projector renderer ──────┼── preload/contextBridge ── Main
 Current implementation:
 
 - `src/main/index.ts` — app lifecycle, single-instance lock, global window hardening.
+- `electron-builder.yml` — Windows x64 NSIS per-user + portable config, local icons,
+  explicit files, `asarUnpack` for better-sqlite3/`.node`/edmonds-blossom/worker/chunks,
+  `npmRebuild: false`, `publish: null`.
+- `.github/workflows/ci.yml` — Windows CI: npm ci, typecheck, test, build, smoke:main;
+  packaging job runs `npm run dist` and uploads workflow artifacts only.
 - `src/main/windows/{mainWindow,projectorWindow,printWindow,loadRendererPage}.ts` — secure
   admin/projector windows, hidden print document window and multi-page renderer loader.
 - `src/main/security/hardenSession.ts` — denies remote network, permissions, downloads.
 - `src/main/security/networkPolicy.ts` — pure allow/deny policy with tests.
 - `src/main/security/trustedSenders.ts` — IPC sender allowlist with `ADMIN`/`PROJECTOR`/`PRINT`
   roles.
-- `src/main/ipc/router.ts` — typed IPC handlers, DTO validation, sender-role guards and native
-  dialogs.
+- `src/main/ipc/router.ts` — typed IPC handlers, DTO validation, sender-role guards, native
+  dialogs and health diagnostics (`packaged`, `nativeModulePath`, `pairingWorkerPath`).
 - `src/main/ipc/broadcast.ts` — post-commit `tournament:updated` fan-out.
-- `src/main/db/connection.ts` — SQLite factory, pragmas and `DatabaseManager`.
+- `src/main/db/connection.ts` — SQLite factory, pragmas, `DatabaseManager`, explicit
+  Node-API prebuild resolution (`nativeBinding` from `app.asar.unpacked` when packaged).
 - `src/main/db/migrations/v1.ts` + `migrate.ts` — complete schema v1 migration runner.
 - `src/main/db/repositories` — prepared-statement tournament, team, player, audit, round,
   match, game and pairing-warning reads/writes.
@@ -126,13 +138,21 @@ Implemented and remaining architecture:
   the revision captured before the worker started.
 - Engine modules under `src/core/pairing`, `src/core/standings`, `src/core/rounds` and
   `src/core/print` have no Electron, filesystem or SQLite imports.
+- Packaged build: electron-builder asar with `app.asar.unpacked/node_modules/better-sqlite3/**`,
+  `node_modules/edmonds-blossom/**`, `out/main/workers/**`, `out/main/chunks/**`; Main resolves
+  the unpacked prebuild explicitly and `pairingRunner.resolveWorkerFile` redirects the worker
+  path to `app.asar.unpacked`. Migrations are embedded in `out/main/index.js`; renderer pages,
+  self-contained preloads and local fonts load from `app.asar/out/` with production CSP.
 
 ## 5. Folder structure
 
 ```text
-docs/                 architecture, database, ipc, rules, testing
+docs/                 architecture, database, ipc, rules, testing, screenshots/
+examples/             demo-tournament.json (fictional importable tournament)
+resources/            icon.ico, icon.png (local app/packaging icons)
+.github/workflows/    ci.yml (Windows verify + package artifacts)
 scripts/              smoke-main.mjs, smoke-rounds (npm), smoke-step6.mjs + harnesses,
-                      smoke-worker.cjs, rebuild-native.mjs, verify-native.cjs
+                      smoke-worker.cjs, smoke-packaged.mjs, rebuild-native.mjs, verify-native.cjs
 src/
   core/
     pairing/          ranking, availability, colours, matching, Swiss, Berger, team boards
@@ -154,11 +174,15 @@ src/
   renderer/           index.html admin SPA, projector.html, print.html and renderer src
   shared/             IPC/domain/print/projector types, half-point helpers
 tests/
-  unit/               pure Vitest tests (engines, print builders, projector sync, DTOs)
+  unit/               pure Vitest tests (engines, print builders, projector sync, DTOs,
+                      packaging path resolution)
   property/           fast-check pairing/standings invariants
   integration/        migrations, repositories, services, import, backup, portability, rounds,
-                      projector read model/print model, IPC role guard
+                      projector read model/print model, IPC role guard, example tournament
 AGENTS.md
+LICENSE
+README.md
+electron-builder.yml
 electron.vite.config.ts
 vitest.config.ts
 ```
@@ -166,18 +190,22 @@ vitest.config.ts
 ## 6. Commands and native ABI
 
 ```bash
-npm install
+npm ci
 npm run dev
 npm run typecheck
 npm test
+npm run test:unit       # unit + property tests only
+npm run test:integration
 npm run test:watch
 npm run build
 npm run rebuild        # best-effort source rebuild + verified N-API fallback
 npm run rebuild:source # force @electron/rebuild (requires C++ build tools)
-npm run rebuild:node   # better-sqlite3 for local Node
+npm run rebuild:node   # better-sqlite3 for local Node (then run rebuild before Electron)
+npm run dist           # rebuild + build + electron-builder NSIS/portable, --publish never
 npm run smoke:main
 npm run smoke:rounds   # full round-manager integration flow
 npm run smoke:step6    # projector runtime sync/security + all PDF exports (temp only)
+npm run smoke:packaged # offline packaged exe smoke (requires dist/win-unpacked)
 ```
 
 ABI rule:
@@ -190,16 +218,19 @@ ABI rule:
   Visual Studio Build Tools.
 - Node-hosted database tests built from source require `npm run rebuild:node`, then
   `npm run rebuild` again for Electron.
-- Step 1–3 Vitest tests are pure; Step 4–6 integration tests load `better-sqlite3` on temporary
+- Step 1–3 Vitest tests are pure; Step 4–7 integration tests load `better-sqlite3` on temporary
   files and use the ABI-stable Node-API prebuild.
 - `npm run smoke:step6` requires `npm run build` first: it bundles temporary Electron harnesses
   into the ignored `out/` folder, generates PDFs and projector runtime checks with temp
   `userData`, then removes all generated harness/PDF artifacts.
 - `npm run smoke:main` bundles the real connection module and runs it through the Electron
   binary with `ELECTRON_RUN_AS_NODE=1`, so it always uses the Electron ABI.
-- `npm run build` emits `out/main/workers/pairingWorker.js` plus a shared chunk. The worker
-  runs as a Node worker thread from the built output. Step 7 packaging must keep these files
-  outside the asar archive or unpack them (`asarUnpack`).
+- `npm run build` emits `out/main/workers/pairingWorker.js` plus a shared chunk; the worker
+  runs as a Node worker thread from the built output. `npm run dist` = `npm run rebuild &&
+  npm run build && electron-builder --win --publish never`; `asarUnpack` keeps better-sqlite3,
+  `.node`, edmonds-blossom, worker and chunk outside `app.asar`, and the packaged Main resolves
+  those unpacked paths explicitly. `npm run smoke:packaged` drives the built
+  `release/win-unpacked/ArbiterDesk.exe` offline with real Win32 Save/Open dialogs and temp userData.
 
 ## 7. SQLite schema v1 (implemented in `src/main/db/migrations/v1.ts`)
 
@@ -661,8 +692,11 @@ point; WIN and BWG are plain counts. No floating-point value is accumulated.
 - [x] **Step 6 — Projector and PDF:** read-only synchronized second window with virtualised
   high-contrast views/auto-scroll/preferences, native A4 print documents (roster, pairings,
   blank score sheets, filtered standings, landscape crosstable), runtime and PDF tests.
-- [ ] **Step 7 — Packaging and portfolio:** electron-builder, asarUnpack, offline smoke,
-  professional README.
+- [x] **Step 7 — Packaging and portfolio:** electron-builder Windows x64 NSIS per-user and
+  portable artifacts with local icons and explicit `files`/`asarUnpack`, unpacked native
+  binding and worker paths, offline `smoke:packaged` with native Save/Open dialogs, Windows GitHub
+  Actions workflow, professional README with local screenshots, MIT LICENSE, fictional
+  `examples/demo-tournament.json`, updated docs and verification log.
 
 Only mark a step complete after its verification commands pass.
 
@@ -811,6 +845,78 @@ Only mark a step complete after its verification commands pass.
 - Git hygiene - no test PDFs, harness bundles, `.db`, `backups/`, `out/` or `node_modules/`
   tracked; all generated smoke artifacts removed.
 
+### Step 7 verification log
+
+- `npm run typecheck` - passed for Main/preload/shared and renderer.
+- `npm test` - 30 test files, 224 tests passed (unit + property + integration).
+  - `npm run test:unit` - 21 files, 175 tests passed.
+  - `npm run test:integration` - 9 files, 49 tests passed.
+  - New suites: `tests/unit/packagingPaths.test.ts` (unpacked native binding lookup and
+    app.asar.unpacked worker rewrite) and `tests/integration/exampleTournament.test.ts`
+    (fictional `examples/demo-tournament.json` format, integrity and import with 8 players /
+    2 completed rounds).
+- `npm run build` - passed; emits Main bundle, worker + Swiss chunk, self-contained
+  preloads `index/projector/print`, renderer pages and local fonts.
+- `npm run rebuild` / `npm run dist` - source rebuild unavailable (no Visual Studio/C++
+  toolset); Node-API prebuild verified under Electron 45.7.0 / SQLite 3.54.1 / ABI 150.
+  `npm run dist` (`rebuild` + `build` + `electron-builder --win --publish never`) passed and
+  generated, without committing:
+  - `release/ArbiterDesk-Setup-0.1.0-x64.exe` - 140,347,976 bytes (NSIS per-user installer,
+    unsigned, `perMachine: false`, changeable install dir);
+  - `release/ArbiterDesk-Portable-0.1.0-x64.exe` - 126,381,333 bytes (portable, unsigned);
+  - `release/ArbiterDesk-Setup-0.1.0-x64.exe.blockmap`,
+    `release/builder-debug.yml` (ignored release metadata);
+  - `release/win-unpacked/resources/app.asar` (51,740,384 bytes) and
+    `app.asar.unpacked/node_modules/better-sqlite3/prebuilds/win32-x64.node`
+    (2,021,888 bytes), `app.asar.unpacked/out/main/workers/pairingWorker.js` and
+    `app.asar.unpacked/out/main/chunks/swiss-i3ecGDWU.js`; local icons from `resources/`.
+- `npm run smoke:main` - passed: pragmas (`foreign_keys=1`, `journal_mode=wal`,
+  `synchronous=2`, `busy_timeout=5000`) and write/read round trip.
+- `npm run smoke:rounds` - passed; 18 round-manager integration tests on temporary databases.
+- `npm run smoke:step6` - passed: 17 PDFs in temp (2,314,755 bytes) with `%PDF-`, exact page
+  counts, A4 portrait/landscape MediaBox, embedded fonts and text operators; zero overflow;
+  projector runtime sync/security, virtualisation, result propagation, close/reopen snapshot,
+  persisted preferences, local fonts and zero renderer errors.
+- `npm run smoke:packaged` - passed against `release/win-unpacked/ArbiterDesk.exe` with
+  temporary `userData`, `--host-resolver-rules=MAP * ~NOTFOUND` and dead HTTP(S)/ALL proxy
+  environment variables:
+  - `app:health` reported `packaged: true`, `offline: true`, Electron 45.7.0 and exact unpacked
+    paths `...\resources\app.asar.unpacked\node_modules\better-sqlite3\prebuilds\win32-x64.node`
+    and `...\resources\app.asar.unpacked\out\main\workers\pairingWorker.js` (both exist);
+  - admin renderer and projector loaded only `file://` resources, production CSP
+    `connect-src 'none'`, zero HTTP(S)/WebSocket requests, zero console/runtime errors;
+    projector preload exposed only the three read-only methods and no admin/Node globals;
+  - real native Save/Open dialogs driven via Win32 activation + clipboard/SendKeys while exercising: individual
+    Swiss creation, 2 IPC player inserts + 6-player CSV import, rounds 1-2 through the unpacked
+    worker (no rematches), results, completion, 8 standings rows with six tie-breaks and exact
+    16 half-points, manual backup + `quick_check`, projector filtered standings, five PDF
+    exports (roster 49,028 B; pairings 36,556 B; score sheets 76,861 B; standings 56,845 B;
+    landscape crosstable 67,108 B; all `%PDF-` and crosstable A4 landscape), JSON export,
+    historical round reopen/correction with retroactive snapshot, manual backup restore and
+    recomputed standings, close;
+  - team tournament `B = 6`, 4 teams x 7 players (reserve), lineup with reserve on board 6 and
+    home/away colour parity, full team match inversion (home/away and all 6 boards), board
+    results, completion, 4 team standings rows with match points/tie-breaks and team PDF
+    (53,350 B);
+  - graceful close, restart with same temp userData and reopen from persisted recent list:
+    individual restored round/results/standings, team B=6/28 players/completed round, and
+    `preferences.json`/`projector.json` persisted; Main logs had no `ERR_FILE_NOT_FOUND`, no
+    `NODE_MODULE_VERSION`/ABI mismatch, no module/load failure and no remote HTTP(S) line;
+    `release/win-unpacked` contained no `.db/.db-wal/.db-shm`; all temp artifacts cleaned.
+- Screenshots - `docs/screenshots/admin-rounds.png` and
+  `docs/screenshots/projector-pairings.png` captured from the packaged app using the fictional
+  `examples/demo-tournament.json` import.
+- Git hygiene - no installers, `release/`, `out/`, PDFs, harnesses, `.db`, WAL/SHM,
+  `backups/`, userData/preferences or `node_modules/` tracked; all generated smoke artifacts
+  removed. `package-lock.json` updated with `electron-builder@26.18.0` and no secrets/credentials.
+- Automated vs manual - automated: unit/property/integration tests, typecheck, build, rebuild
+  verification, full dist, smoke:main, smoke:rounds, smoke:step6, smoke:packaged (including
+  native Save/Open dialogs). Not automated/remaining manual desktop checks: clicking through the
+  NSIS install/uninstall wizard, launching the portable one-file executable on a desktop,
+  physical second-monitor fullscreen placement, and human visual inspection of printed PDFs.
+  `.github/workflows/ci.yml` was added and local commands verified; its first GitHub-hosted run
+  happens after push.
+
 ## 12. Build workflow (every step 2-7)
 
 1. Read `AGENTS.md` and the relevant docs.
@@ -822,13 +928,23 @@ Only mark a step complete after its verification commands pass.
 7. Commit with Conventional Commits and push to `origin main`.
 8. Report actual command results; never claim a failed or skipped check as passed.
 
-## 13. Known issues / limitations (Step 6)
+## 13. Known issues / limitations (Step 7)
 
-- Packaging/installer belongs to Step 7. The built projector/print pages, preloads, pairing
-  worker/chunk and native SQLite binary must all be included/unpacked in the packaged app.
-- Native save dialogs and real second-monitor fullscreen behavior are wired through Electron
-  and covered by unit/runtime checks except the actual OS dialog click and physical
-  multi-monitor placement; those remain a manual desktop check.
+- Packaging is implemented (electron-builder Windows x64 NSIS per-user + portable), but
+  artifacts are unsigned and code signing is not configured; Windows SmartScreen may warn.
+  There is no auto-updater and release publication is disabled (`publish: null`,
+  `--publish never`). Installers/portable/`release/` are generated locally and git-ignored.
+- Native save/open dialogs are covered automatically in `smoke:packaged` via Win32 activation
+  with clipboard/SendKeys on Windows; clicking through the NSIS install/uninstall
+  wizard, launching the portable one-file executable on a desktop and physical
+  multi-monitor fullscreen placement remain manual desktop checks. Human visual inspection of
+  printed PDFs is also recommended (automated checks cover A4/page count/fonts/text/overflow).
+- `npm run smoke:packaged` targets `release/win-unpacked/ArbiterDesk.exe` (the packaged app
+  produced by `npm run dist`/`electron-builder --dir`), not an installed copy; it uses a
+  temporary `userData`, temp databases/PDFs/JSON/backups and cleans everything afterwards.
+- Electron-builder adds development advisories (`13 vulnerabilities (11 moderate, 2 high)` in
+  the current npm tree); the production advisory remains `xlsx@0.18.5` (see below). No secrets
+  or credentials are stored in the repository; CI uses read-only permissions and no publish.
 - The projector recomputes its selected read model in Main on each reload (no persistent
   read-model cache) and virtualises by estimated row height; very tall 20-board team matches
   reserve height per board.
@@ -855,7 +971,14 @@ Only mark a step complete after its verification commands pass.
 - `npm run smoke:main` creates and deletes a database under the OS temp directory;
   `npm run smoke:rounds` runs the round-manager integration flow on temporary databases;
   `npm run smoke:step6` builds temporary harnesses in `out/`, generates PDFs and projector
-  runtime checks in temp directories, and removes all generated files.
+  runtime checks in temp directories, and removes all generated files; `npm run smoke:packaged`
+  launches `release/win-unpacked/ArbiterDesk.exe` with temp userData, temp databases, backups,
+  PDFs, JSON and native dialogs, then removes all generated files.
+- `npm run dist` outputs `release/ArbiterDesk-Setup-0.1.0-x64.exe` and
+  `release/ArbiterDesk-Portable-0.1.0-x64.exe`; these are intentionally unsigned, not
+  published automatically and never tracked in Git. GitHub Actions CI is defined in
+  `.github/workflows/ci.yml` with Windows verify and packaging-artifact jobs and read-only
+  token permissions.
 - Player/team/round tables render inside scroll containers but are not windowed; very large
   fields rely on the browser's table rendering until a virtual list is added later.
 - Import duplicate detection uses FIDE id when present, otherwise normalized last/first name
@@ -895,12 +1018,16 @@ Only mark a step complete after its verification commands pass.
   status command remains the explicit action; reopening a completed round reopens the
   tournament if needed.
 - The pairing worker is emitted as `out/main/workers/pairingWorker.js` plus a shared chunk.
-  In an asar-packaged build these files must be unpacked (`asarUnpack`) so `worker_threads`
-  can load them; the projector/print HTML and preload entries must also be present in the
-  packaged renderer/preload output (Step 7).
+  `electron-builder.yml` unpacks these files plus `better-sqlite3`/`*.node`/`edmonds-blossom`
+  under `resources/app.asar.unpacked`; `pairingRunner.resolveWorkerFile` redirects the worker
+  path to the unpacked tree and `connection.ts` passes the unpacked Node-API prebuild as
+  `nativeBinding`. Projector/print HTML and self-contained preloads are included in the
+  packaged asar renderer/preload output and verified by `smoke:packaged`.
 - `round:getState`/`projector:getSnapshot` recompute standings and canonical hashes on demand.
   They are deterministic but O(rounds²) for stale detection; very large tournaments may need a
   cached read model.
-- The admin tables are not virtualised; projector lists are virtualised. Native save dialogs
-  and physical second-screen placement are verified manually while services, IPC role
-  guards, built renderer, PDF output and projector runtime sync are automated.
+- The admin tables are not virtualised; projector lists are virtualised. Native Save/Open
+  dialogs are automated in the packaged smoke with Win32 activation/clipboard, while physical
+  second-screen placement and NSIS/portable end-user desktop clicks remain manual. Services,
+  IPC role guards, built/packaged renderer, PDF output, projector runtime sync, backups,
+  restores and restart persistence are automated.

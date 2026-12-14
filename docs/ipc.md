@@ -75,6 +75,12 @@
 | `print:ready` | invoke | PRINT only | `PrintReadyDiagnostics?` | `IpcResponse<boolean>` |
 | `tournament:updated` | event | trusted receivers | `TournamentUpdatedEvent` | — |
 
+`app:health` returns `HealthInfo` including `appVersion`, runtime versions, `platform`,
+`offline: true`, `packaged`, `nativeModulePath` (the resolved `better-sqlite3` prebuild, from
+`resources/app.asar.unpacked` in packaged builds) and `pairingWorkerPath` (also unpacked in
+packaged builds). These fields are diagnostics only; no channel accepts a path or command from
+the renderer.
+
 ## 3. Event payload
 
 ```ts
@@ -253,7 +259,13 @@ Validation and domain errors carry stable codes such as `INVALID_INPUT`, `DUPLIC
   through native dialogs and written with temporary files plus atomic rename.
 - `userData/projector.json` stores projector window bounds, selected display, view/round,
   theme, auto-scroll speed and the standings quick filter. It is never a tournament
-  database and no file path is accepted from a renderer.
+  database and no file path is accepted from a renderer. In packaged Windows builds
+  `userData` is the writable `%APPDATA%\ArbiterDesk`, never the installation directory.
+- Packaged builds keep the same IPC contract: `registerIpcRouter` trusts only the main,
+  projector and print `webContents` registered by Main; unsolicited/untrusted senders receive
+  `FORBIDDEN`. Native dialogs in `DialogService` still choose every open/save destination and
+  PDFs are written atomically to the chosen path. Electron's `shell`/external-link APIs are
+  not exposed.
 - `tournament:openRecent` accepts only an opaque recent id from `userData/preferences.json`;
   the path never comes from the renderer.
 - `backup:restore` accepts a plain backup file name, validates the strict
@@ -279,3 +291,15 @@ Round-manager mutations also use:
 - `snapshotAndMutate({ reason, expectedRevision, ... })`: creates the verified snapshot and
   performs the guarded mutation in the same queue slot, so a snapshot failure leaves data,
   revision and audit untouched.
+
+## 8. Packaged runtime verification (Step 7)
+
+`npm run smoke:packaged` drives the packaged `ArbiterDesk.exe` through Chromium DevTools
+Protocol against the real `window.arbiterDesk` bridge and native Win32 Save/Open dialogs
+(foreground activation + clipboard/SendKeys). It verifies role isolation and production CSP/offline assets on the admin and
+projector windows, `app:health` unpacked native/worker paths, tournament creation, CSV import,
+Swiss rounds through the unpacked worker, results/standings/tie-breaks, team lineups with
+reserves and inversion, PDF/JSON exports, backup creation/restore, reopening a historical
+result, restart persistence and recent-file behaviour. Renderer requests/resources are
+asserted to be `file://` only with zero HTTP(S)/WebSocket traffic; Main logs are scanned for
+`ERR_FILE_NOT_FOUND`, ABI mismatch and load failures. See `docs/testing.md` for details.

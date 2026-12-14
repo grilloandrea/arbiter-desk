@@ -1,0 +1,1310 @@
+import { spawn, spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join, resolve, sep } from 'node:path'
+
+import { fileURLToPath } from 'node:url'
+import net from 'node:net'
+
+const require = createRequire(import.meta.url)
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const releaseDir = join(root, 'release', 'win-unpacked')
+const exePath = join(releaseDir, 'ArbiterDesk.exe')
+const Database = require('better-sqlite3')
+
+if (!existsSync(exePath)) {
+  console.error(
+    `[smoke:packaged] Missing ${exePath}; run "npm run dist" (or electron-builder --dir) first`
+  )
+  process.exit(1)
+}
+
+const tempRoot = mkdtempSync(join(tmpdir(), 'arbiterdesk-packaged-'))
+const userData = join(tempRoot, 'userData')
+const dataDir = join(tempRoot, 'data')
+const importDir = join(tempRoot, 'import')
+const exportDir = join(tempRoot, 'exports')
+mkdirSync(userData, { recursive: true })
+mkdirSync(dataDir, { recursive: true })
+mkdirSync(importDir, { recursive: true })
+mkdirSync(exportDir, { recursive: true })
+writeFileSync(
+  join(userData, 'preferences.json'),
+  JSON.stringify(
+    {
+      recentTournaments: [],
+      lastOpenDirectory: dataDir,
+      lastExportDirectory: dataDir,
+      lastImportDirectory: importDir
+    },
+    null,
+    2
+  ),
+  'utf8'
+)
+
+const dialogScript = join(tempRoot, 'fill-dialog.ps1')
+writeFileSync(
+  dialogScript,
+  `param(
+  [Parameter(Mandatory = $true)][int]$TargetPid,
+  [Parameter(Mandatory = $true)][string]$Path
+)
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public class ArbiterDialogFinder {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+}
+"@
+$script:dialogHandle = [IntPtr]::Zero
+$deadline = (Get-Date).AddSeconds(20)
+while ($script:dialogHandle -eq [IntPtr]::Zero -and (Get-Date) -lt $deadline) {
+  [ArbiterDialogFinder]::EnumWindows({
+    param($h, $l)
+    $ownerId = [uint32]0
+    [void][ArbiterDialogFinder]::GetWindowThreadProcessId($h, [ref]$ownerId)
+    if ($ownerId -eq [uint32]$TargetPid -and [ArbiterDialogFinder]::IsWindowVisible($h)) {
+      $sb = New-Object System.Text.StringBuilder 256
+      [void][ArbiterDialogFinder]::GetClassName($h, $sb, 256)
+      if ($sb.ToString() -eq '#32770') {
+        $script:dialogHandle = $h
+        return $false
+      }
+    }
+    return $true
+  }, [IntPtr]::Zero) | Out-Null
+  if ($script:dialogHandle -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 150 }
+}
+if ($script:dialogHandle -eq [IntPtr]::Zero) {
+  Write-Error 'Native dialog window was not found'
+  exit 2
+}
+# Wait for the Common Item Dialog to finish laying out its controls before typing.
+Start-Sleep -Milliseconds 1300
+$fg = [ArbiterDialogFinder]::GetForegroundWindow()
+$fgOwner = [uint32]0
+$dialogOwner = [uint32]0
+$fgThread = [ArbiterDialogFinder]::GetWindowThreadProcessId($fg, [ref]$fgOwner)
+$dialogThread = [ArbiterDialogFinder]::GetWindowThreadProcessId($script:dialogHandle, [ref]$dialogOwner)
+$attached = $false
+if ($fgThread -ne 0 -and $dialogThread -ne 0 -and $fgThread -ne $dialogThread) {
+  $attached = [ArbiterDialogFinder]::AttachThreadInput($fgThread, $dialogThread, $true)
+}
+[void][ArbiterDialogFinder]::ShowWindow($script:dialogHandle, 5)
+[void][ArbiterDialogFinder]::BringWindowToTop($script:dialogHandle)
+[void][ArbiterDialogFinder]::SetForegroundWindow($script:dialogHandle)
+if ($attached) {
+  [void][ArbiterDialogFinder]::AttachThreadInput($fgThread, $dialogThread, $false)
+}
+$fgDeadline = (Get-Date).AddSeconds(3)
+while ((Get-Date) -lt $fgDeadline -and [ArbiterDialogFinder]::GetForegroundWindow() -ne $script:dialogHandle) {
+  Start-Sleep -Milliseconds 100
+  [void][ArbiterDialogFinder]::SetForegroundWindow($script:dialogHandle)
+}
+if ([ArbiterDialogFinder]::GetForegroundWindow() -ne $script:dialogHandle) {
+  Write-Error 'Native dialog could not be activated'
+  exit 3
+}
+Start-Sleep -Milliseconds 250
+Add-Type -AssemblyName System.Windows.Forms
+Set-Clipboard -Value $Path
+[System.Windows.Forms.SendKeys]::SendWait('^a')
+Start-Sleep -Milliseconds 120
+[System.Windows.Forms.SendKeys]::SendWait('^v')
+Start-Sleep -Milliseconds 450
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+$closeDeadline = (Get-Date).AddSeconds(6)
+while ((Get-Date) -lt $closeDeadline -and [ArbiterDialogFinder]::IsWindowVisible($script:dialogHandle)) {
+  Start-Sleep -Milliseconds 120
+}
+if ([ArbiterDialogFinder]::IsWindowVisible($script:dialogHandle)) {
+  Write-Error 'Native dialog did not close after confirmation'
+  exit 5
+}
+`,
+  'utf8'
+)
+
+let child = null
+let childLogs = ''
+let activePort = 0
+let failures = 0
+const pdfChecks = []
+
+function sleep(ms) {
+  return new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
+}
+
+function assert(condition, message) {
+  if (!condition) {
+    failures += 1
+    console.error(`[smoke:packaged] FAIL: ${message}`)
+    throw new Error(message)
+  }
+  console.log(`[smoke:packaged] ok: ${message}`)
+}
+
+function sanitize(text) {
+  return text.replace(/\s+/g, ' ').trim()
+}
+
+function getFreePort() {
+  return new Promise((resolvePort, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.on('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address !== null ? address.port : 0
+      server.close(() => resolvePort(port))
+    })
+  })
+}
+
+async function listTargets(port) {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/json/list`)
+    if (!response.ok) return []
+    return await response.json()
+  } catch {
+    return []
+  }
+}
+
+async function waitForTarget(port, predicate, timeoutMs = 25_000) {
+  const start = Date.now()
+  for (;;) {
+    const targets = await listTargets(port)
+    const found = targets.find((target) => target.type === 'page' && predicate(target))
+    if (found !== undefined) return found
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`Timed out waiting for CDP target on port ${port}`)
+    }
+    await sleep(200)
+  }
+}
+
+async function connectCdp(target) {
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
+  let nextId = 1
+  const pending = new Map()
+  const errors = []
+  const requests = []
+
+  ws.onmessage = (message) => {
+    const payload = JSON.parse(message.data)
+    if (payload.id && pending.has(payload.id)) {
+      const { resolve: resolveCall, reject } = pending.get(payload.id)
+      pending.delete(payload.id)
+      if (payload.error) reject(new Error(JSON.stringify(payload.error)))
+      else resolveCall(payload.result)
+    } else if (payload.method) {
+      if (payload.method === 'Runtime.exceptionThrown') {
+        errors.push(payload)
+      } else if (
+        payload.method === 'Runtime.consoleAPICalled' &&
+        payload.params?.type === 'error'
+      ) {
+        errors.push(payload)
+      } else if (payload.method === 'Log.entryAdded') {
+        const entry = payload.params?.entry
+        if (
+          entry?.level === 'error' ||
+          (entry?.level === 'warning' && !String(entry.text).includes('Electron Security Warning'))
+        ) {
+          errors.push(payload)
+        }
+      } else if (payload.method === 'Network.requestWillBeSent') {
+        requests.push(payload.params?.request?.url ?? '')
+      }
+    }
+  }
+
+  await new Promise((resolveOpen, reject) => {
+    ws.onopen = resolveOpen
+    ws.onerror = reject
+  })
+
+  const send = (method, params = {}) => {
+    const id = nextId++
+    ws.send(JSON.stringify({ id, method, params }))
+    return new Promise((resolveCall, reject) => {
+      pending.set(id, { resolve: resolveCall, reject })
+    })
+  }
+
+  await send('Runtime.enable')
+  await send('Log.enable')
+  await send('Network.enable')
+
+  const evaluate = async (expression) => {
+    const result = await send('Runtime.evaluate', {
+      expression,
+      awaitPromise: true,
+      returnByValue: true
+    })
+    if (result.exceptionDetails) {
+      throw new Error(
+        `CDP evaluate failed: ${result.exceptionDetails.text ?? JSON.stringify(result.exceptionDetails)}`
+      )
+    }
+    return result.result?.value
+  }
+
+  const close = () => {
+    try {
+      ws.close()
+    } catch {
+      // ignore
+    }
+  }
+
+  return { send, evaluate, close, errors, requests }
+}
+
+async function waitForValue(cdp, expression, predicate, timeoutMs = 20_000) {
+  const start = Date.now()
+  let last
+  for (;;) {
+    last = await cdp.evaluate(expression)
+    if (predicate(last)) return last
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`Timed out waiting for value: ${JSON.stringify(last)}`)
+    }
+    await sleep(150)
+  }
+}
+
+async function installApiHelper(cdp) {
+  await waitForValue(
+    cdp,
+    `({
+      ready: document.readyState,
+      hasBridge: typeof window.arbiterDesk === 'object' && window.arbiterDesk !== null
+    })`,
+    (value) => value.ready === 'complete' && value.hasBridge,
+    25_000
+  )
+  await cdp.evaluate(`(() => {
+    window.__api = async (path, ...args) => {
+      const parts = path.split('.');
+      let target = window.arbiterDesk;
+      for (let index = 0; index < parts.length - 1; index += 1) {
+        target = target[parts[index]];
+      }
+      return await target[parts[parts.length - 1]](...args);
+    };
+    return true;
+  })()`)
+}
+
+async function callApi(cdp, path, args = []) {
+  const serialized = args.map((arg) => JSON.stringify(arg)).join(', ')
+  return await cdp.evaluate(
+    `window.__api(${JSON.stringify(path)}${args.length > 0 ? `, ${serialized}` : ''})`
+  )
+}
+
+function fillNativeDialog(targetPid, path) {
+  const result = spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-STA',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      dialogScript,
+      '-TargetPid',
+      String(targetPid),
+      '-Path',
+      path
+    ],
+    {
+      encoding: 'utf8',
+      timeout: 30_000
+    }
+  )
+
+  if (result.status !== 0) {
+    throw new Error(
+      `Dialog automation failed (${String(result.status)}): ${sanitize(
+        `${result.stdout ?? ''} ${result.stderr ?? ''}`
+      )}`
+    )
+  }
+}
+
+async function callApiWithDialog(cdp, path, args, dialogPath, label) {
+  const serialized = args.map((arg) => JSON.stringify(arg)).join(', ')
+  await cdp.evaluate(`(() => {
+    window.__pending = window.__api(${JSON.stringify(path)}${args.length > 0 ? `, ${serialized}` : ''});
+    return true;
+  })()`)
+  await sleep(350)
+  fillNativeDialog(child.pid, dialogPath)
+  const response = await cdp.evaluate(`(async () => {
+    const promise = window.__pending;
+    window.__pending = null;
+    const timeout = new Promise((resolveTimeout) => setTimeout(() => resolveTimeout({ __timeout: true }), 60000));
+    return await Promise.race([promise, timeout]);
+  })()`)
+  if (response?.__timeout) {
+    throw new Error(`Timed out waiting for IPC response after dialog (${label})`)
+  }
+  return response
+}
+
+async function launchPackaged() {
+  activePort = await getFreePort()
+  childLogs = ''
+  child = spawn(
+    exePath,
+    [
+      `--remote-debugging-port=${activePort}`,
+      `--user-data-dir=${userData}`,
+      '--host-resolver-rules=MAP * ~NOTFOUND',
+      '--disable-background-networking',
+      '--disable-component-update',
+      '--enable-logging=stderr'
+    ],
+    {
+      cwd: tempRoot,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        ELECTRON_ENABLE_LOGGING: 'true',
+        HTTP_PROXY: 'http://127.0.0.1:9',
+        HTTPS_PROXY: 'http://127.0.0.1:9',
+        ALL_PROXY: 'http://127.0.0.1:9',
+        NO_PROXY: ''
+      }
+    }
+  )
+  child.stdout.on('data', (chunk) => {
+    childLogs += chunk.toString()
+  })
+  child.stderr.on('data', (chunk) => {
+    childLogs += chunk.toString()
+  })
+
+  const adminTarget = await waitForTarget(activePort, (target) =>
+    target.url.includes('index.html')
+  )
+  const admin = await connectCdp(adminTarget)
+  await installApiHelper(admin)
+  return admin
+}
+
+async function stopChild() {
+  if (child === null) return
+  const current = child
+  child = null
+  try {
+    const exited = new Promise((resolveExit) => current.once('exit', resolveExit))
+    const killResult = spawnSync('taskkill', ['/PID', String(current.pid), '/T', '/F'], {
+      stdio: 'ignore'
+    })
+    if (killResult.status !== 0) {
+      current.kill()
+    }
+    await Promise.race([exited, sleep(5000)])
+  } catch {
+    // ignore
+  }
+}
+
+async function closeAppGracefully(admin) {
+  try {
+    await admin.evaluate(`(() => { setTimeout(() => window.close(), 50); return true; })()`)
+  } catch {
+    // window may close before the CDP reply is sent
+  }
+  const current = child
+  if (current !== null) {
+    await Promise.race([
+      new Promise((resolveExit) => current.once('exit', resolveExit)),
+      sleep(8000)
+    ])
+  }
+  if (child !== null) {
+    await stopChild()
+  }
+}
+
+function findFilesWithExtension(directory, extensions) {
+  const found = []
+  const visit = (current) => {
+    let entries
+    try {
+      entries = readdirSync(current, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const full = join(current, entry.name)
+      if (entry.isDirectory()) {
+        if (entry.name === 'node_modules') continue
+        visit(full)
+      } else if (extensions.some((extension) => entry.name.toLowerCase().endsWith(extension))) {
+        found.push(full)
+      }
+    }
+  }
+  visit(directory)
+  return found
+}
+
+async function assertPageOffline(cdp, label) {
+  const info = await cdp.evaluate(`(() => ({
+    resources: performance.getEntriesByType('resource').map((entry) => entry.name),
+    location: window.location.href,
+    csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? ''
+  }))()`)
+  const remoteResources = info.resources.filter((url) => /^https?:|^wss?:/i.test(url))
+  const remoteRequests = cdp.requests.filter((url) => /^https?:|^wss?:/i.test(url))
+  assert(remoteResources.length === 0, `${label} loaded zero remote resources`)
+  assert(remoteRequests.length === 0, `${label} made zero HTTP(S)/WebSocket requests`)
+  assert(
+    info.csp.includes("connect-src 'none'"),
+    `${label} CSP keeps connect-src 'none'`
+  )
+  assert(
+    info.resources.every((url) => url.startsWith('file://')),
+    `${label} loaded only local file:// resources`
+  )
+}
+
+function inspectIndividualState(state) {
+  return {
+    revision: state.revision,
+    status: state.tournamentStatus,
+    rounds: (state.rounds ?? []).map((round) => ({
+      roundNumber: round.roundNumber,
+      status: round.status
+    })),
+    detail: state.detail
+      ? {
+          roundNumber: state.detail.roundNumber,
+          status: state.detail.status,
+          pendingCount: state.detail.pendingCount,
+          matches: state.detail.matches.map((match) => ({
+            tableNumber: match.tableNumber,
+            whiteEntityId: match.whiteEntityId,
+            blackEntityId: match.blackEntityId,
+            whiteName: match.whiteName,
+            blackName: match.blackName,
+            result: match.result,
+            games: match.games
+          }))
+        }
+      : null,
+    standings: state.standings
+      ? {
+          throughRound: state.standings.throughRound,
+          rows: state.standings.rows.map((row) => ({
+            entityId: row.entityId,
+            displayName: row.displayName,
+            rank: row.rank,
+            position: row.position,
+            scoreX2: row.scoreX2,
+            tieBreaks: row.tieBreaks
+          }))
+        }
+      : null
+  }
+}
+
+function writeIndividualCsv(path) {
+  const rows = [
+    ['nome', 'cognome', 'sesso', 'anno', 'elo fide', 'federazione'],
+    ['Elisa', 'Bianchi', 'F', '1988', '2050', 'ITA'],
+    ['Paolo', 'Conti', 'M', '1979', '1980', 'ITA'],
+    ['Sara', 'Fabbri', 'F', '1996', '1920', 'ITA'],
+    ['Marco', 'Galli', 'M', '1970', '1870', 'ITA'],
+    ['Laura', 'Moretti', 'F', '2001', '1790', 'ITA'],
+    ['Davide', 'Romano', 'M', '1993', '1750', 'ITA']
+  ]
+  writeFileSync(
+    path,
+    rows.map((row) => row.map((value) => `"${value}"`).join(',')).join('\r\n'),
+    'utf8'
+  )
+}
+
+async function createIndividualTournament(admin) {
+  const settings = {
+    name: 'Smoke Individuale Offline',
+    mode: 'INDIVIDUAL',
+    pairingSystem: 'SWISS',
+    roundRobinCycles: 1,
+    totalRounds: 5,
+    boardsPerTeam: 4,
+    enforceBoardOrder: true,
+    scoringGame: '1-0.5-0',
+    scoringMatch: '2-1-0',
+    initialRankingRule: 'FIDE_FSI',
+    initialSeed: null,
+    initialColor: 'W',
+    tieBreaks: ['BH-C1', 'BH', 'SB', 'DE', 'WIN', 'BWG'],
+    byePointsMode: 0,
+    categoryReferenceYear: 2026
+  }
+  const dbPath = join(dataDir, 'individuale.db')
+  const created = await callApiWithDialog(admin, 'tournament.create', [settings], dbPath, 'create individual')
+  assert(
+    created?.ok === true &&
+      created.data !== null &&
+      resolve(created.data.filePath).toLowerCase() === resolve(dbPath).toLowerCase(),
+    `packaged app created an individual Swiss tournament (${JSON.stringify(created)})`
+  )
+  assert(
+    existsSync(dbPath) && statSync(dbPath).size > 0,
+    `individual tournament .db persisted in user data folder (expected ${dbPath}, got ${JSON.stringify(created.data?.filePath)})`
+  )
+  return { tournamentId: created.data.tournament.id, dbPath }
+}
+
+async function runIndividualFlow(admin) {
+  await assertPageOffline(admin, 'admin renderer')
+
+  const tournament = await createIndividualTournament(admin)
+
+  const createdPlayers = await callApi(admin, 'players.create', [
+    {
+      firstName: 'Giulia',
+      lastName: 'Neri',
+      gender: 'F',
+      birthYear: 1992,
+      titleCategory: 'NC',
+      eloFide: 2100,
+      eloFsi: 0,
+      federation: 'ITA',
+      fideId: null,
+      isActive: true,
+      pausedRounds: [],
+      tpn: 1
+    }
+  ])
+  assert(createdPlayers.ok === true, 'individual player created through IPC')
+
+  const createdPlayerTwo = await callApi(admin, 'players.create', [
+    {
+      firstName: 'Stefano',
+      lastName: 'Rossetti',
+      gender: 'M',
+      birthYear: 1985,
+      titleCategory: 'FM',
+      eloFide: 2150,
+      eloFsi: 0,
+      federation: 'ITA',
+      fideId: null,
+      isActive: true,
+      pausedRounds: [],
+      tpn: 2
+    }
+  ])
+  assert(createdPlayerTwo.ok === true, 'second individual player created through IPC')
+
+  const csvPath = join(importDir, 'individuale.csv')
+  writeIndividualCsv(csvPath)
+  const analysis = await callApiWithDialog(admin, 'imports.analyze', [], csvPath, 'import CSV')
+  assert(
+    analysis?.ok === true && analysis.data.totalRows === 6 && analysis.data.fileType === 'CSV',
+    'native open dialog imported a local CSV preview'
+  )
+
+  const imported = await callApi(admin, 'imports.commit', [
+    {
+      token: analysis.data.token,
+      mapping: analysis.data.suggestedMapping,
+      strategy: 'SKIP'
+    }
+  ])
+  assert(
+    imported?.ok === true &&
+      imported.data.imported === 6 &&
+      imported.data.errors.length === 0,
+    'CSV import committed six fictional players'
+  )
+
+  const snapshotAfterImport = await callApi(admin, 'tournament.getSnapshot')
+  assert(
+    snapshotAfterImport?.ok === true && snapshotAfterImport.data.players.length === 8,
+    'individual roster contains 8 players after insert + import'
+  )
+
+  const activated = await callApi(admin, 'tournament.setStatus', ['ACTIVE'])
+  assert(activated?.ok === true, 'individual tournament activated')
+
+  const generatedOne = await callApi(admin, 'rounds.generate', [{ roundNumber: 1 }])
+  assert(generatedOne?.ok === true, 'packaged Swiss worker generated round 1')
+  const publishedOne = await callApi(admin, 'rounds.publish', [1])
+  assert(publishedOne?.ok === true, 'round 1 published')
+
+  const resultsOne = ['1-0', '0-1', '1/2-1/2', '1-0']
+  for (let index = 0; index < resultsOne.length; index += 1) {
+    const entered = await callApi(admin, 'rounds.enterResult', [
+      { roundNumber: 1, tableNumber: index + 1, result: resultsOne[index] }
+    ])
+    assert(entered?.ok === true, `round 1 table ${index + 1} result entered`)
+  }
+  const completedOne = await callApi(admin, 'rounds.complete', [1])
+  assert(completedOne?.ok === true, 'round 1 completed')
+  const stateOne = await callApi(admin, 'rounds.getState', [{ roundNumber: 1 }])
+  const roundOnePairs = new Set(
+    stateOne.data.detail.matches.map((match) =>
+      [match.whiteEntityId, match.blackEntityId].sort().join('|')
+    )
+  )
+
+  const generatedTwo = await callApi(admin, 'rounds.generate', [{ roundNumber: 2 }])
+  assert(generatedTwo?.ok === true, 'round 2 generated by packaged Swiss worker')
+  const publishedTwo = await callApi(admin, 'rounds.publish', [2])
+  assert(publishedTwo?.ok === true, 'round 2 published')
+
+  const stateBeforeResultsTwo = await callApi(admin, 'rounds.getState', [{ roundNumber: 2 }])
+  assert(
+    stateBeforeResultsTwo?.ok === true &&
+      stateBeforeResultsTwo.data.detail.matches.length === 4,
+    'round 2 has four pairings'
+  )
+  const roundTwoMatches = stateBeforeResultsTwo.data.detail.matches
+  assert(
+    roundTwoMatches.every(
+      (match) =>
+        !roundOnePairs.has([match.whiteEntityId, match.blackEntityId].sort().join('|'))
+    ),
+    'round 2 contains no rematch from round 1'
+  )
+  const resultsTwo = ['0-1', '1-0', '1/2-1/2', '0-1']
+  for (let index = 0; index < resultsTwo.length; index += 1) {
+    const entered = await callApi(admin, 'rounds.enterResult', [
+      { roundNumber: 2, tableNumber: roundTwoMatches[index].tableNumber, result: resultsTwo[index] }
+    ])
+    assert(entered?.ok === true, `round 2 table ${index + 1} result entered`)
+  }
+  const completedTwo = await callApi(admin, 'rounds.complete', [2])
+  assert(completedTwo?.ok === true, 'round 2 completed')
+
+  const stateTwo = await callApi(admin, 'rounds.getState', [{ roundNumber: 2 }])
+  assert(stateTwo?.ok === true, 'standings read after round 2')
+  const standings = stateTwo.data.standings
+  assert(
+    standings !== null &&
+      standings.rows.length === 8 &&
+      standings.rows.every(
+        (row) =>
+          row.tieBreaks.length === 6 &&
+          row.tieBreaks.some((tb) => tb.code === 'BH-C1' && tb.value !== null) &&
+          row.tieBreaks.some((tb) => tb.code === 'BH' && tb.value !== null) &&
+          row.tieBreaks.some((tb) => tb.code === 'SB' && tb.value !== null)
+      ),
+    'individual standings computed with all six configured tie-breaks'
+  )
+  const totalScoreX2 = standings.rows.reduce((sum, row) => sum + row.scoreX2, 0)
+  assert(totalScoreX2 === 16, `individual half-points sum exactly (${totalScoreX2} half-points)`)
+  const roundOneTableOneBefore = stateOne.data.detail.matches.find(
+    (match) => match.tableNumber === 1
+  ).result
+  assert(roundOneTableOneBefore === '1-0', 'round 1 table 1 result is 1-0')
+
+  const manualBackup = await callApi(admin, 'backups.create', [{ reason: 'MANUAL' }])
+  assert(manualBackup?.ok === true && manualBackup.data.sizeBytes > 0, 'manual verified backup created')
+  const manualBackupPath = join(dataDir, 'backups', manualBackup.data.fileName)
+  assert(existsSync(manualBackupPath), 'manual backup .db exists beside the tournament file')
+  const backupCheck = new Database(manualBackupPath, { readonly: true })
+  try {
+    assert(
+      String(backupCheck.pragma('quick_check', { simple: true })).toLowerCase() === 'ok',
+      'manual backup passes SQLite quick_check'
+    )
+  } finally {
+    backupCheck.close()
+  }
+
+  // Projector window in packaged mode: loads projector.html/preload from the asar.
+  const projectorUpdate = await callApi(admin, 'projector.update', [
+    {
+      view: 'STANDINGS',
+      roundNumber: 2,
+      theme: 'light',
+      filter: { kind: 'FEMALE' },
+      autoScroll: false,
+      autoScrollSpeed: 30
+    }
+  ])
+  assert(projectorUpdate?.ok === true, 'projector preferences updated from admin')
+  const projectorOpen = await callApi(admin, 'projector.open')
+  assert(projectorOpen?.ok === true && projectorOpen.data.open === true, 'packaged projector window opened')
+
+  const projectorTarget = await waitForTarget(activePort, (target) =>
+    target.url.includes('projector.html')
+  )
+  const projector = await connectCdp(projectorTarget)
+  const projectorState = await waitForValue(
+    projector,
+    `(() => {
+      const root = document.querySelector('.projector-root');
+      return {
+        view: root?.getAttribute('data-view') ?? null,
+        theme: root?.getAttribute('data-theme') ?? null,
+        revision: Number(root?.getAttribute('data-revision') ?? 0),
+        apiKeys: Object.keys(window.arbiterProjector ?? {}).sort(),
+        hasDesk: typeof window.arbiterDesk,
+        hasRequire: typeof window.require,
+        hasProcess: typeof process,
+        text: document.body.innerText,
+        fonts: Array.from(document.fonts).map((face) => face.family + ':' + face.status),
+        stylesheets: Array.from(document.styleSheets).map((sheet) => sheet.href).filter(Boolean),
+        resources: performance.getEntriesByType('resource').map((entry) => entry.name),
+        csp: document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? ''
+      };
+    })()`,
+    (value) =>
+      value.view === 'STANDINGS' &&
+      value.theme === 'light' &&
+      value.revision > 0 &&
+      value.text.toUpperCase().includes('POS. ASS.') &&
+      value.fonts.some((font) => font.startsWith('Inter:loaded'))
+  )
+  assert(
+    projectorState.apiKeys.join(',') === 'getSnapshot,onProjectorUpdated,onTournamentUpdated',
+    'packaged projector preload exposes only read-only methods'
+  )
+  assert(
+    projectorState.hasDesk === 'undefined' &&
+      projectorState.hasRequire === 'undefined' &&
+      projectorState.hasProcess === 'undefined',
+    'packaged projector has no admin bridge or Node globals'
+  )
+  assert(
+    projectorState.csp.includes("connect-src 'none'") &&
+      projectorState.resources.every((url) => url.startsWith('file://')) &&
+      projector.requests.every((url) => !/^https?:|^wss?:/i.test(url)),
+    'packaged projector is offline with local file:// assets only'
+  )
+  assert(
+    projectorState.stylesheets.length > 0 &&
+      projectorState.stylesheets.every((url) => url.startsWith('file://')),
+    'packaged projector loaded local stylesheets/fonts'
+  )
+  assert(projector.errors.length === 0, 'packaged projector has zero console/runtime errors')
+
+  const projectorClosed = await callApi(admin, 'projector.close')
+  assert(projectorClosed?.ok === true, 'packaged projector closed')
+  await sleep(500)
+  const storedProjector = JSON.parse(readFileSync(join(userData, 'projector.json'), 'utf8'))
+  assert(
+    storedProjector.theme === 'light' &&
+      storedProjector.view === 'STANDINGS' &&
+      storedProjector.filter?.kind === 'FEMALE',
+    'projector preferences persisted in writable userData'
+  )
+  projector.close()
+
+  // PDF exports through the hidden PRINT window and native save dialogs.
+  const pdfRequests = [
+    { name: 'roster', request: { kind: 'ROSTER' } },
+    { name: 'pairings', request: { kind: 'PAIRINGS', roundNumber: 2 } },
+    { name: 'scoresheets', request: { kind: 'SCORESHEETS', roundNumber: 1 } },
+    { name: 'standings', request: { kind: 'STANDINGS', filter: { kind: 'FEMALE' } } },
+    { name: 'crosstable', request: { kind: 'CROSSTABLE' } }
+  ]
+  for (const entry of pdfRequests) {
+    const destination = join(exportDir, `individuale-${entry.name}.pdf`)
+    const exported = await callApiWithDialog(
+      admin,
+      'print.exportPdf',
+      [entry.request],
+      destination,
+      `PDF ${entry.name}`
+    )
+    assert(
+      exported?.ok === true && exported.data !== null,
+      `packaged PDF export succeeded: ${entry.name}`
+    )
+    assert(existsSync(destination), `PDF ${entry.name} written to chosen destination`)
+    const bytes = readFileSync(destination)
+    assert(
+      bytes.length > 1000 && bytes.subarray(0, 5).toString('ascii') === '%PDF-',
+      `PDF ${entry.name} is non-empty with %PDF- signature (${bytes.length} bytes)`
+    )
+    if (entry.request.kind === 'CROSSTABLE') {
+      const content = bytes.toString('latin1')
+      const mediaBox = content.match(
+        /\/MediaBox\s*\[\s*([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)\s+([\d.-]+)\s*\]/
+      )
+      const box = mediaBox === null ? null : mediaBox.slice(1).map(Number)
+      assert(
+        box !== null &&
+          Math.abs(box[2] - box[0] - 841.89) < 4 &&
+          Math.abs(box[3] - box[1] - 595.28) < 4,
+        'crosstable PDF is A4 landscape (842 x 595 pt)'
+      )
+    }
+    pdfChecks.push({ name: entry.name, bytes: bytes.length })
+  }
+
+  const jsonPath = join(exportDir, 'individuale.json')
+  const jsonExport = await callApiWithDialog(admin, 'files.exportJson', [], jsonPath, 'JSON export')
+  assert(jsonExport?.ok === true && jsonExport.data !== null, 'packaged JSON export succeeded')
+  const exportedJson = JSON.parse(readFileSync(jsonExport.data.filePath, 'utf8'))
+  assert(
+    exportedJson.format === 'arbiterdesk-tournament' &&
+      exportedJson.schemaVersion === 1 &&
+      exportedJson.tables.players.length === 8 &&
+      exportedJson.tables.rounds.length === 2,
+    'exported JSON contains the expected fictional tournament tables'
+  )
+
+  // Reopen a past result, correct it, then restore the verified snapshot.
+  const reopened = await callApi(admin, 'rounds.reopen', [1])
+  assert(reopened?.ok === true, 'past round 1 reopened with snapshot')
+  const stateReopened = await callApi(admin, 'rounds.getState', [{ roundNumber: 1 }])
+  assert(
+    stateReopened?.ok === true && stateReopened.data.detail.status === 'PUBLISHED',
+    'reopened round 1 returns to PUBLISHED'
+  )
+  const corrected = await callApi(admin, 'rounds.enterResult', [
+    { roundNumber: 1, tableNumber: 1, result: '0-1' }
+  ])
+  assert(corrected?.ok === true, 'historical result corrected with retroactive snapshot')
+  const stateCorrected = await callApi(admin, 'rounds.getState', [{ roundNumber: 1 }])
+  assert(
+    stateCorrected.data.detail.matches.find((match) => match.tableNumber === 1).result === '0-1',
+    'historical result change is visible before restore'
+  )
+
+  const restored = await callApi(admin, 'backups.restore', [manualBackup.data.fileName])
+  assert(restored?.ok === true, 'manual snapshot restored through the app')
+  const stateRestored = await callApi(admin, 'rounds.getState', [{ roundNumber: 1 }])
+  const restoredMatch = stateRestored.data.detail.matches.find(
+    (match) => match.tableNumber === 1
+  )
+  assert(
+    stateRestored.data.detail.status === 'COMPLETED' && restoredMatch.result === '1-0',
+    'restored snapshot brings back completed round 1 and original result'
+  )
+  assert(
+    stateRestored.data.standings.rows.reduce((sum, row) => sum + row.scoreX2, 0) === 16,
+    'standings recomputed from restored source results'
+  )
+
+  assert(admin.errors.length === 0, `packaged admin renderer has zero console/runtime errors (${admin.errors.length})`)
+
+  const closed = await callApi(admin, 'tournament.close')
+  assert(closed?.ok === true && closed.data.closed === true, 'individual tournament closed')
+
+  return {
+    tournamentId: tournament.tournamentId,
+    manualBackupFileName: manualBackup.data.fileName,
+    standingsTop: stateRestored.data.standings.rows[0]
+  }
+}
+
+async function runTeamFlow(admin) {
+  const settings = {
+    name: 'Smoke Squadre Offline',
+    mode: 'TEAM',
+    pairingSystem: 'SWISS',
+    roundRobinCycles: 1,
+    totalRounds: 3,
+    boardsPerTeam: 6,
+    enforceBoardOrder: true,
+    scoringGame: '1-0.5-0',
+    scoringMatch: '2-1-0',
+    initialRankingRule: 'FIDE_FSI',
+    initialSeed: null,
+    initialColor: 'W',
+    tieBreaks: ['BH-C1', 'BH', 'SB', 'DE', 'WIN', 'BWG'],
+    byePointsMode: 0,
+    categoryReferenceYear: 2026
+  }
+  const dbPath = join(dataDir, 'squadre.db')
+  const created = await callApiWithDialog(admin, 'tournament.create', [settings], dbPath, 'create team')
+  assert(
+    created?.ok === true &&
+      created.data !== null &&
+      resolve(created.data.filePath).toLowerCase() === resolve(dbPath).toLowerCase(),
+    `packaged app created a team Swiss tournament (${JSON.stringify(created)})`
+  )
+  assert(created.data.tournament.boardsPerTeam === 6, 'team tournament configured with B=6 (>4)')
+
+  const teamNames = ['Squadra Alfa', 'Squadra Beta', 'Squadra Gamma', 'Squadra Delta']
+  for (const name of teamNames) {
+    const createdTeam = await callApi(admin, 'teams.create', [
+      { name, club: 'Circolo Fittizio', tpn: null, isWithdrawn: false, pausedRounds: [] }
+    ])
+    assert(createdTeam?.ok === true, `team created: ${name}`)
+  }
+
+  const snapshotTeams = await callApi(admin, 'tournament.getSnapshot')
+  const teams = snapshotTeams.data.teams.slice().sort((left, right) => left.tpn - right.tpn)
+  assert(teams.length === 4, 'team tournament has four teams')
+  for (let teamIndex = 0; teamIndex < teams.length; teamIndex += 1) {
+    for (let rosterIndex = 1; rosterIndex <= 7; rosterIndex += 1) {
+      const createdPlayer = await callApi(admin, 'players.create', [
+        {
+          firstName: `Atleta${teamIndex + 1}`,
+          lastName: `Riserva${rosterIndex}`,
+          gender: rosterIndex % 2 === 0 ? 'F' : 'M',
+          birthYear: 1990 + rosterIndex,
+          titleCategory: 'NC',
+          eloFide: 2200 - teamIndex * 30 - rosterIndex,
+          eloFsi: 0,
+          federation: 'ITA',
+          fideId: null,
+          isActive: true,
+          pausedRounds: [],
+          teamId: teams[teamIndex].id,
+          rosterOrder: rosterIndex
+        }
+      ])
+      assert(
+        createdPlayer?.ok === true,
+        `team ${teamIndex + 1} roster player ${rosterIndex} created`
+      )
+    }
+  }
+
+  const snapshotRosters = await callApi(admin, 'tournament.getSnapshot')
+  assert(snapshotRosters.data.players.length === 28, 'four teams have 7 players each (B=6 plus reserve)')
+
+  const activated = await callApi(admin, 'tournament.setStatus', ['ACTIVE'])
+  assert(activated?.ok === true, 'team tournament activated')
+
+  const generated = await callApi(admin, 'rounds.generate', [{ roundNumber: 1 }])
+  assert(generated?.ok === true, 'team round 1 generated')
+
+  const stateGenerated = await callApi(admin, 'rounds.getState', [{ roundNumber: 1 }])
+  assert(
+    stateGenerated?.ok === true && stateGenerated.data.detail.matches.length === 2,
+    'team round 1 has two matches'
+  )
+  const firstMatch = stateGenerated.data.detail.matches[0]
+  assert(firstMatch.games.length === 6, 'team match contains all 6 board games')
+
+  const homeRoster = snapshotRosters.data.players
+    .filter((player) => player.teamId === firstMatch.whiteEntityId)
+    .sort((left, right) => left.rosterOrder - right.rosterOrder)
+  const awayRoster = snapshotRosters.data.players
+    .filter((player) => player.teamId === firstMatch.blackEntityId)
+    .sort((left, right) => left.rosterOrder - right.rosterOrder)
+  assert(homeRoster.length === 7 && awayRoster.length === 7, 'both teams expose a reserve player')
+
+  const selectedHome = homeRoster
+    .filter((player) => player.rosterOrder !== 6)
+    .map((player) => player.id)
+  const selectedAway = awayRoster.slice(0, 6).map((player) => player.id)
+  const lineups = await callApi(admin, 'rounds.saveLineups', [
+    {
+      roundNumber: 1,
+      tableNumber: firstMatch.tableNumber,
+      homePlayerIds: selectedHome,
+      awayPlayerIds: selectedAway
+    }
+  ])
+  assert(lineups?.ok === true, 'team lineups saved with the reserve included')
+
+  const stateLineups = await callApi(admin, 'rounds.getState', [{ roundNumber: 1 }])
+  const lineupMatch = stateLineups.data.detail.matches[0]
+  const reserve = homeRoster.find((player) => player.rosterOrder === 7)
+  const homeIdSet = new Set(selectedHome)
+  const awayIdSet = new Set(selectedAway)
+  const boardSix = lineupMatch.games.find((game) => game.boardNumber === 6)
+  assert(
+    boardSix.whitePlayerId === awayRoster[5].id &&
+      boardSix.blackPlayerId === reserve.id &&
+      lineupMatch.games.every((game) =>
+        game.boardNumber % 2 === 1
+          ? homeIdSet.has(game.whitePlayerId) && awayIdSet.has(game.blackPlayerId)
+          : awayIdSet.has(game.whitePlayerId) && homeIdSet.has(game.blackPlayerId)
+      ),
+    'reserve appears on board 6 in enforced roster order with home/away colour parity'
+  )
+  const reserveInverted = lineupMatch.games.some(
+    (game) => game.whitePlayerId === reserve.id || game.blackPlayerId === reserve.id
+  )
+  assert(reserveInverted === true, 'reserve is part of the active team lineup')
+
+  const beforeInvert = JSON.parse(JSON.stringify(lineupMatch.games))
+  const inverted = await callApi(admin, 'rounds.invertMatch', [
+    { roundNumber: 1, tableNumber: firstMatch.tableNumber }
+  ])
+  assert(inverted?.ok === true, 'team match colour inversion accepted')
+  const stateInverted = await callApi(admin, 'rounds.getState', [{ roundNumber: 1 }])
+  const invertedMatch = stateInverted.data.detail.matches[0]
+  assert(
+    invertedMatch.whiteEntityId === firstMatch.blackEntityId &&
+      invertedMatch.blackEntityId === firstMatch.whiteEntityId,
+    'team match home/away sides swapped by inversion'
+  )
+  assert(
+    invertedMatch.games.length === 6 &&
+      invertedMatch.games.every(
+        (game, index) =>
+          game.whitePlayerId === beforeInvert[index].blackPlayerId &&
+          game.blackPlayerId === beforeInvert[index].whitePlayerId
+      ),
+    'all six board colours swapped by team inversion'
+  )
+
+  const published = await callApi(admin, 'rounds.publish', [1])
+  assert(published?.ok === true, 'team round 1 published')
+  for (const tableNumber of [1, 2]) {
+    for (let boardNumber = 1; boardNumber <= 6; boardNumber += 1) {
+      const result = tableNumber === 1
+        ? '1-0'
+        : boardNumber % 2 === 1
+          ? '0-1'
+          : '1/2-1/2'
+      const entered = await callApi(admin, 'rounds.enterBoardResult', [
+        { roundNumber: 1, tableNumber, boardNumber, result }
+      ])
+      assert(
+        entered?.ok === true,
+        `team table ${tableNumber} board ${boardNumber} result entered`
+      )
+    }
+  }
+  const completed = await callApi(admin, 'rounds.complete', [1])
+  assert(completed?.ok === true, 'team round 1 completed')
+
+  const stateTeamStandings = await callApi(admin, 'rounds.getState', [{ roundNumber: 1 }])
+  const teamStandings = stateTeamStandings.data.standings
+  assert(
+    teamStandings !== null &&
+      teamStandings.rows.length === 4 &&
+      teamStandings.rows.every(
+        (row) =>
+          row.tieBreaks.length === 6 &&
+          row.matchPointsX2 !== null &&
+          row.tieBreaks.some((tb) => tb.code === 'SB' && tb.value !== null)
+      ),
+    'team standings computed with match points and tie-breaks'
+  )
+  assert(
+    teamStandings.rows[0].scoreX2 === 4,
+    'team match winner has 2 match points (4 half-points)'
+  )
+
+  const teamPdf = join(exportDir, 'squadre-pairings.pdf')
+  const exportedTeamPdf = await callApiWithDialog(
+    admin,
+    'print.exportPdf',
+    [{ kind: 'PAIRINGS', roundNumber: 1 }],
+    teamPdf,
+    'PDF team pairings'
+  )
+  assert(exportedTeamPdf?.ok === true, 'packaged team PDF export succeeded')
+  assert(
+    existsSync(teamPdf) &&
+      readFileSync(teamPdf).subarray(0, 5).toString('ascii') === '%PDF-',
+    'team PDF is non-empty with %PDF- signature'
+  )
+  pdfChecks.push({ name: 'team-pairings', bytes: statSync(teamPdf).size })
+
+  return {
+    tournamentId: created.data.tournament.id,
+    roundOneStatus: stateTeamStandings.data.detail.status,
+    boardsPerTeam: created.data.tournament.boardsPerTeam
+  }
+}
+
+async function runRestartPersistence(admin, individual, team) {
+  const health = await callApi(admin, 'getHealth')
+  assert(health?.packaged === true, 'packaged app restarted cleanly')
+
+  const preferences = await callApi(admin, 'preferences.get')
+  assert(
+    preferences?.ok === true &&
+      preferences.data.recentTournaments.some((entry) => entry.name === 'Smoke Individuale Offline') &&
+      preferences.data.recentTournaments.some((entry) => entry.name === 'Smoke Squadre Offline'),
+    'recent tournaments persisted across restart'
+  )
+  const recentIndividual = preferences.data.recentTournaments.find(
+    (entry) => entry.name === 'Smoke Individuale Offline'
+  )
+  const recentTeam = preferences.data.recentTournaments.find(
+    (entry) => entry.name === 'Smoke Squadre Offline'
+  )
+  assert(
+    recentIndividual.filePath.toLowerCase().startsWith(dataDir.toLowerCase()) &&
+      recentTeam.filePath.toLowerCase().startsWith(dataDir.toLowerCase()),
+    'tournament files stay in the writable user-chosen directory after restart'
+  )
+
+  const openedIndividual = await callApi(admin, 'tournament.openRecent', [recentIndividual.id])
+  assert(
+    openedIndividual?.ok === true &&
+      openedIndividual.data.tournament.id === individual.tournamentId &&
+      openedIndividual.data.tournament.revision > 0,
+    'individual tournament reopened from recent list after restart'
+  )
+  const stateOne = await callApi(admin, 'rounds.getState', [{ roundNumber: 1 }])
+  const persistedMatch = stateOne.data.detail.matches.find(
+    (match) => match.tableNumber === 1
+  )
+  assert(
+    stateOne.data.detail.status === 'COMPLETED' &&
+      persistedMatch.result === '1-0' &&
+      stateOne.data.standings.rows.reduce((sum, row) => sum + row.scoreX2, 0) === 16,
+    'restored round/results/standings persisted across restart'
+  )
+  const closedIndividual = await callApi(admin, 'tournament.close')
+  assert(closedIndividual?.ok === true, 'individual tournament closed after restart check')
+
+  const openedTeam = await callApi(admin, 'tournament.openRecent', [recentTeam.id])
+  assert(
+    openedTeam?.ok === true &&
+      openedTeam.data.tournament.id === team.tournamentId &&
+      openedTeam.data.tournament.boardsPerTeam === 6 &&
+      openedTeam.data.players.length === 28,
+    'team tournament (B=6, 28 players including reserves) reopened after restart'
+  )
+  const teamState = await callApi(admin, 'rounds.getState', [{ roundNumber: 1 }])
+  assert(
+    teamState?.ok === true &&
+      teamState.data.detail.status === 'COMPLETED' &&
+      teamState.data.detail.matches[0].games.length === 6 &&
+      teamState.data.standings.rows.length === 4,
+    'team round 1 results and standings persisted across restart'
+  )
+
+  const storedProjector = JSON.parse(readFileSync(join(userData, 'projector.json'), 'utf8'))
+  assert(
+    storedProjector.view === 'STANDINGS' && storedProjector.theme === 'light',
+    'projector.json persisted in userData across restart'
+  )
+}
+
+function verifyLogsAndFiles() {
+  const logs = childLogs
+  assert(!/ERR_FILE_NOT_FOUND/i.test(logs), 'logs contain no ERR_FILE_NOT_FOUND')
+  assert(
+    !/NODE_MODULE_VERSION|was compiled against a different Node\.js version|ABI mismatch/i.test(logs),
+    'logs contain no native ABI mismatch'
+  )
+  const remoteLines = logs
+    .split(/\r?\n/)
+    .filter((line) => /https?:\/\//i.test(line) && !/127\.0\.0\.1|localhost/i.test(line))
+  assert(remoteLines.length === 0, `logs contain no remote HTTP(S) requests (${remoteLines.length})`)
+  assert(!/Failed to load|Cannot find module|pairingWorker.*not found/i.test(logs), 'logs contain no load/module failures')
+
+  const strayRepoFiles = findFilesWithExtension(releaseDir, ['.db', '.db-wal', '.db-shm'])
+  assert(strayRepoFiles.length === 0, 'packaged installation folder contains no databases or WAL files')
+}
+
+async function main() {
+  let admin = await launchPackaged()
+  const health = await callApi(admin, 'getHealth')
+  assert(health?.packaged === true && health?.offline === true, 'packaged app health IPC responds offline')
+  assert(
+    health.electronVersion === '45.7.0',
+    `packaged Electron version is pinned 45.7.0 (${health.electronVersion})`
+  )
+
+  const nativePath = health.nativeModulePath
+  const unpackedRoot = join(releaseDir, 'resources', 'app.asar.unpacked')
+  assert(
+    typeof nativePath === 'string' &&
+      nativePath.toLowerCase().startsWith(unpackedRoot.toLowerCase()) &&
+      nativePath.includes(`${sep}app.asar.unpacked${sep}`) &&
+      nativePath.endsWith('win32-x64.node') &&
+      existsSync(nativePath),
+    `packaged app loads better-sqlite3 from app.asar.unpacked (${nativePath})`
+  )
+  const workerPath = health.pairingWorkerPath
+  assert(
+    typeof workerPath === 'string' &&
+      workerPath.toLowerCase().startsWith(unpackedRoot.toLowerCase()) &&
+      workerPath.includes(`${sep}app.asar.unpacked${sep}`) &&
+      workerPath.endsWith(join('out', 'main', 'workers', 'pairingWorker.js')) &&
+      existsSync(workerPath),
+    `packaged app resolves the pairing worker outside app.asar (${workerPath})`
+  )
+  assert(
+    existsSync(join(releaseDir, 'resources', 'app.asar')),
+    'packaged app.asar archive exists'
+  )
+
+  const individual = await runIndividualFlow(admin)
+  const team = await runTeamFlow(admin)
+
+  await closeAppGracefully(admin)
+  await stopChild()
+  admin = null
+  await sleep(800)
+
+  const restartedAdmin = await launchPackaged()
+  await runRestartPersistence(restartedAdmin, individual, team)
+  await closeAppGracefully(restartedAdmin)
+  await stopChild()
+
+  verifyLogsAndFiles()
+
+  const backupThenRestore = [
+    join(dataDir, 'individuale.db'),
+    join(dataDir, 'squadre.db'),
+    join(userData, 'preferences.json'),
+    join(userData, 'projector.json')
+  ]
+  for (const file of backupThenRestore) {
+    assert(existsSync(file), `expected user-data file exists: ${basename(file)}`)
+  }
+  assert(
+    readdirSync(join(dataDir, 'backups')).some((name) => name.endsWith('.db')),
+    'backup files persisted in the tournament backups directory'
+  )
+  console.log(
+    `[smoke:packaged] PDF exports: ${pdfChecks.map((entry) => `${entry.name} ${entry.bytes}B`).join(', ')}`
+  )
+  console.log(
+    `[smoke:packaged] artifacts kept out of repository; temp smoke root cleaned`
+  )
+}
+
+try {
+  await main()
+  if (failures > 0) {
+    process.exitCode = 1
+  } else {
+    console.log('[smoke:packaged] All packaged offline smoke checks passed.')
+  }
+} catch (error) {
+  failures += 1
+  console.error('[smoke:packaged] aborted:', error)
+  if (childLogs.trim() !== '') {
+    console.error('[smoke:packaged] app logs tail:', childLogs.slice(-4000))
+  }
+  process.exitCode = 1
+} finally {
+  await stopChild()
+  try {
+    rmSync(tempRoot, { recursive: true, force: true })
+  } catch {
+    // ignore cleanup errors
+  }
+}

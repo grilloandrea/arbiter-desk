@@ -3,6 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "description": "Offline-first desktop application for individual and team chess tournaments.",
+  "author": "ArbiterDesk contributors",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/grilloandrea/arbiter-desk.git"
+  },
   "main": "./out/main/index.js",
   "engines": {
     "node": ">=22.12.0"
@@ -14,14 +20,18 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
+    "test:unit": "vitest run tests/unit tests/property",
+    "test:integration": "vitest run tests/integration",
     "test:watch": "vitest",
     "build": "electron-vite build",
     "rebuild": "node scripts/rebuild-native.mjs",
     "rebuild:source": "electron-rebuild -f -w better-sqlite3",
     "rebuild:node": "npm rebuild better-sqlite3",
+    "dist": "npm run rebuild && npm run build && electron-builder --win --publish never",
     "smoke:main": "node scripts/smoke-main.mjs",
     "smoke:rounds": "vitest run tests/integration/roundManager.test.ts",
-    "smoke:step6": "node scripts/smoke-step6.mjs"
+    "smoke:step6": "node scripts/smoke-step6.mjs",
+    "smoke:packaged": "node scripts/smoke-packaged.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.2",
@@ -45,6 +55,7 @@
     "@vitejs/plugin-react": "5.2.0",
     "autoprefixer": "10.7.1",
     "electron": "45.7.0",
+    "electron-builder": "26.18.0",
     "electron-vite": "5.0.0",
     "esbuild": "0.28.2",
     "fast-check": "4.5.0",

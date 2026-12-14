@@ -10,7 +10,9 @@ secure IPC and the administrative dashboard for tournaments, teams, rosters, imp
 backups and portability. Step 5 adds the round manager: worker Swiss generation, editable
 drafts, warnings, team lineups, results, completion/reopening, stale detection and standings.
 Step 6 adds the synchronized read-only projector window and native A4 PDF documents through a
-hidden print window and `webContents.printToPDF()`. Packaging arrives in Step 7.
+hidden print window and `webContents.printToPDF()`. Step 7 adds electron-builder packaging for
+Windows x64 (NSIS per-user installer and portable executable), unpacked native/worker paths,
+the Windows CI workflow and the offline packaged smoke test.
 
 Non-negotiable constraints:
 
@@ -53,207 +55,114 @@ The projector window has a separate read-only preload (`out/preload/projector.js
 registered as `PROJECTOR` and is rejected by Main for every mutating or admin channel. The
 hidden print window uses a `PRINT` role and can only read its one immutable job document and
 signal font/layout readiness. Swiss pairing runs in a worker thread and receives a plain,
-serialisable snapshot of the tournament state. Standings are pure and fast enough to recompute
-in Main on demand; the round manager, projector and print builders call the same engine.
+serialisable snapshot of the tournament state; in packaged builds the worker and shared chunk
+are loaded from `resources/app.asar.unpacked/out/main`. Standings are pure and fast enough to
+recompute in Main on demand; the round manager, projector and print builders call the same
+engine.
+
+Packaged build layout (electron-builder, asar enabled):
+
+```text
+ArbiterDesk.exe
+resources/
+  app.asar                 out/main/index.js, out/preload/*, out/renderer/*, JS deps
+  app.asar.unpacked/
+    node_modules/better-sqlite3/**   explicit Node-API prebuild loaded by Main
+    node_modules/edmonds-blossom/**  dependency of the unpacked Swiss worker
+    out/main/workers/pairingWorker.js
+    out/main/chunks/swiss-*.js
+```
+
+`connection.ts` resolves `better-sqlite3/prebuilds/<platform>-<arch>.node` from
+`resources/app.asar.unpacked` and passes it to `new Database(path, { nativeBinding })`.
+`pairingRunner.ts` rewrites an `app.asar` worker path to the sibling `app.asar.unpacked` copy.
+`app:health` reports `packaged`, `nativeModulePath` and `pairingWorkerPath` so the packaged
+smoke can assert the exact unpacked files in use. Migrations are embedded in the Main bundle;
+no runtime path points into the asar archive for migrations or database data.
 
 ## 3. Current folder structure
 
 ```text
 arbiter-desk/
+├── .github/workflows/ci.yml
 ├── docs/
 │   ├── architecture.md
 │   ├── database.md
 │   ├── ipc.md
 │   ├── rules.md
-│   └── testing.md
+│   ├── testing.md
+│   └── screenshots/
+│       ├── admin-rounds.png
+│       └── projector-pairings.png
+├── examples/demo-tournament.json
+├── resources/
+│   ├── icon.ico
+│   └── icon.png
 ├── scripts/
 │   ├── rebuild-native.mjs
 │   ├── smoke-main.mjs
 │   ├── smoke-worker.cjs
+│   ├── smoke-step6.mjs
+│   ├── step6-print-harness.ts
+│   ├── step6-seed.ts
+│   ├── smoke-packaged.mjs
 │   └── verify-native.cjs
 ├── src/
 │   ├── core/
-│   │   ├── pairing/
-│   │   │   ├── availability.ts
-│   │   │   ├── berger.ts
-│   │   │   ├── colors.ts
-│   │   │   ├── initialRanking.ts
-│   │   │   ├── matching.ts
-│   │   │   ├── swiss.ts
-│   │   │   ├── teamBoards.ts
-│   │   │   └── validation.ts
-│   │   ├── standings/
-│   │   │   ├── index.ts
-│   │   │   ├── ledger.ts
-│   │   │   ├── ranking.ts
-│   │   │   ├── scoring.ts
-│   │   │   ├── standings.ts
-│   │   │   ├── tiebreaks.ts
-│   │   │   ├── types.ts
-│   │   │   └── validation.ts
-│   │   ├── rounds/
-│   │   │   ├── analysis.ts
-│   │   │   ├── draft.ts
-│   │   │   ├── history.ts
-│   │   │   ├── index.ts
-│   │   │   ├── score.ts
-│   │   │   └── types.ts
-│   │   ├── print/
-│   │   │   ├── crosstable.ts
-│   │   │   ├── filters.ts
-│   │   │   ├── index.ts
-│   │   │   ├── naming.ts
-│   │   │   ├── pairings.ts
-│   │   │   ├── roster.ts
-│   │   │   ├── scoresheets.ts
-│   │   │   ├── standings.ts
-│   │   │   ├── standingsSource.ts
-│   │   │   └── types.ts
-│   │   ├── utils/
-│   │   │   ├── canonical.ts
-│   │   │   ├── compare.ts
-│   │   │   └── random.ts
+│   │   ├── pairing/        ranking, availability, colours, matching, Swiss, Berger, team boards
+│   │   ├── standings/      scoring, encounter ledger, tie-breaks, ranking
+│   │   ├── rounds/         round history, cached scoring, draft validation, warning analysis
+│   │   ├── print/          filters, roster, pairings, score sheets, standings, crosstable, naming
+│   │   ├── utils/          deterministic compare, seeded PRNG, canonical JSON/hash
 │   │   ├── index.ts
 │   │   └── types.ts
 │   ├── main/
-│   │   ├── db/
-│   │   │   ├── connection.ts
-│   │   │   ├── mappers.ts
-│   │   │   ├── migrate.ts
-│   │   │   ├── migrations/
-│   │   │   │   └── v1.ts
-│   │   │   └── repositories/
-│   │   │       ├── auditRepository.ts
-│   │   │       ├── playerRepository.ts
-│   │   │       ├── roundRepository.ts
-│   │   │       ├── teamRepository.ts
-│   │   │       └── tournamentRepository.ts
-│   │   ├── ipc/
-│   │   │   ├── broadcast.ts
-│   │   │   ├── router.ts
-│   │   │   └── validation.ts
-│   │   ├── security/
-│   │   │   ├── hardenSession.ts
-│   │   │   ├── networkPolicy.ts
-│   │   │   └── trustedSenders.ts
-│   │   ├── services/
-│   │   │   ├── backupService.ts
-│   │   │   ├── commandQueue.ts
-│   │   │   ├── dialogService.ts
-│   │   │   ├── importService.ts
-│   │   │   ├── pairingRunner.ts
-│   │   │   ├── playerService.ts
-│   │   │   ├── portabilityService.ts
-│   │   │   ├── preferencesService.ts
-│   │   │   ├── printData.ts
-│   │   │   ├── printService.ts
-│   │   │   ├── projectorService.ts
-│   │   │   ├── roundData.ts
-│   │   │   ├── roundService.ts
-│   │   │   ├── teamService.ts
-│   │   │   ├── tournamentService.ts
-│   │   │   └── tournamentSession.ts
-│   │   ├── windows/
-│   │   │   ├── loadRendererPage.ts
-│   │   │   ├── mainWindow.ts
-│   │   │   ├── printWindow.ts
-│   │   │   └── projectorWindow.ts
-│   │   ├── workers/
-│   │   │   └── pairingWorker.ts
+│   │   ├── db/             connection (native binding resolution), migrations, mappers, repositories
+│   │   ├── ipc/            router, DTO validation, post-commit broadcast
+│   │   ├── security/       network policy, session hardening, sender roles
+│   │   ├── services/       session/queue, tournament, player, team, preferences, dialogs,
+│   │   │                   import, backup/restore, JSON portability, round manager, pairing
+│   │   │                   runner, projectorService, printService, printData
+│   │   ├── windows/        mainWindow, projectorWindow, printWindow, loadRendererPage
+│   │   ├── workers/        pairingWorker.ts
 │   │   └── index.ts
 │   ├── preload/
-│   │   ├── index.ts
-│   │   ├── print.ts
-│   │   └── projector.ts
+│   │   ├── index.ts        ADMIN bridge window.arbiterDesk
+│   │   ├── projector.ts    read-only window.arbiterProjector
+│   │   └── print.ts        narrow window.arbiterPrint
 │   ├── renderer/
 │   │   ├── index.html
-│   │   ├── print.html
 │   │   ├── projector.html
+│   │   ├── print.html
 │   │   └── src/
 │   │       ├── App.tsx
-│   │       ├── components/
-│   │       │   ├── TournamentForm.tsx
-│   │       │   └── ui.tsx
-│   │       ├── features/
-│   │       │   ├── HomeDashboard.tsx
-│   │       │   ├── print/
-│   │       │   │   ├── PrintApp.tsx
-│   │       │   │   ├── main.tsx
-│   │       │   │   └── print.css
-│   │       │   ├── projector/
-│   │       │   │   ├── ProjectorApp.tsx
-│   │       │   │   ├── main.tsx
-│   │       │   │   └── projector.css
-│   │       │   └── workspace/
-│   │       │       ├── BackupsPanel.tsx
-│   │       │       ├── FilterControls.tsx
-│   │       │       ├── ImportPanel.tsx
-│   │       │       ├── PlayersPanel.tsx
-│   │       │       ├── PrintModal.tsx
-│   │       │       ├── ProjectorModal.tsx
-│   │       │       ├── RoundManagerPanel.tsx
-│   │       │       ├── SettingsPanel.tsx
-│   │       │       ├── StandingsPanel.tsx
-│   │       │       ├── StandingsTable.tsx
-│   │       │       ├── TeamsPanel.tsx
-│   │       │       ├── Workspace.tsx
-│   │       │       └── workspaceContext.tsx
-│   │       ├── lib/
-│   │       │   └── format.ts
+│   │       ├── components/ TournamentForm.tsx, ui.tsx
+│   │       ├── features/   HomeDashboard.tsx, workspace/ (round manager, standings, players,
+│   │       │               teams, import, backups, settings, ProjectorModal, PrintModal,
+│   │       │               FilterControls, Workspace)
+│   │       ├── print/      PrintApp.tsx, main.tsx, print.css
+│   │       ├── projector/  ProjectorApp.tsx, main.tsx, projector.css
+│   │       ├── lib/format.ts
 │   │       ├── env.d.ts
 │   │       ├── main.tsx
 │   │       └── styles.css
-│   └── shared/
-│       ├── domain.ts
-│       ├── ipc.ts
-│       ├── points.ts
-│       ├── print.ts
-│       └── projector.ts
+│   └── shared/             domain.ts, ipc.ts, points.ts, print.ts, projector.ts
 ├── tests/
-│   ├── helpers/
-│   │   ├── database.ts
-│   │   ├── pairing.ts
-│   │   └── standings.ts
-│   ├── integration/
-│   │   ├── backupPortability.test.ts
-│   │   ├── import.test.ts
-│   │   ├── ipcRoleGuard.test.ts
-│   │   ├── migration.test.ts
-│   │   ├── playersTeams.test.ts
-│   │   ├── projectorPrint.test.ts
-│   │   ├── roundManager.test.ts
-│   │   └── tournamentService.test.ts
-│   ├── property/
-│   │   ├── pairing.property.test.ts
-│   │   └── standings.property.test.ts
-│   └── unit/
-│       ├── availability.test.ts
-│       ├── berger.test.ts
-│       ├── colors.test.ts
-│       ├── initialRanking.test.ts
-│       ├── ipcValidation.test.ts
-│       ├── matching.test.ts
-│       ├── networkPolicy.test.ts
-│       ├── points.test.ts
-│       ├── printDocuments.test.ts
-│       ├── projectorSync.test.ts
-│       ├── standings.ranking.test.ts
-│       ├── standings.scoring.test.ts
-│       ├── standings.tiebreaks.test.ts
-│       ├── standings.validation.test.ts
-│       ├── swiss.test.ts
-│       ├── teamBoards.test.ts
-│       └── trustedSenders.test.ts
+│   ├── helpers/            database.ts, pairing.ts, standings.ts
+│   ├── integration/        migrations, services, import, backup/portability, rounds,
+│   │                       projector/print, IPC role guard, example tournament
+│   ├── property/           fast-check pairing and standings invariants
+│   └── unit/               pure engines, print builders, projector sync, DTOs, packaging paths
 ├── AGENTS.md
+├── LICENSE
+├── README.md
+├── electron-builder.yml
 ├── electron.vite.config.ts
-├── vitest.config.ts
-└── package.json
+├── package.json
+├── package-lock.json
+├── tsconfig.json / tsconfig.node.json / tsconfig.web.json
+└── vitest.config.ts
 ```
-
-Step 7 growth:
-
-- electron-builder packaging, `asarUnpack` for the pairing worker, the print/projector
-  preloads/renderer assets and the native SQLite binary.
 
 The Step 2 pairing engine, Step 3 standings engine and Step 5 round helpers are deliberately
 framework-free. `matching.ts` is the only module that imports `edmonds-blossom`; all other
@@ -449,7 +358,8 @@ renamed into the destination chosen through the native save dialog.
   tournament form, players/teams CRUD, drag reorder, import wizard, backups, portability,
   round manager and standings.
 - `preferences.json` in `userData` stores recents and last directories. Tournament data stays
-  in the individual SQLite file.
+  in the individual SQLite file. In packaged builds `userData` is
+  `%APPDATA%\ArbiterDesk`, writable without administrator rights.
 - `projector.json` in `userData` stores projector bounds, selected display/fullscreen, view,
   selected round, standings quick filter, theme and auto-scroll preferences. It is display
   state only and never part of a tournament database; no schema migration is needed.
@@ -464,8 +374,8 @@ The application must remain functional with no network adapter. The current cont
 - production CSP `connect-src 'none'`;
 - Electron session request filter denying remote HTTP(S)/WebSocket traffic.
 
-The smoke test opens a SQLite database in the operating-system temporary directory and
-removes it afterwards. It must never create database files inside the repository.
+The smoke tests open SQLite databases in the operating-system temporary directory and remove
+them afterwards; they never create database files inside the repository.
 `npm run smoke:rounds` runs the complete generate/publish/results/repair/team flow on temporary
 databases. `npm run smoke:step6` builds a temporary Electron harness, generates every PDF kind
 for individual and team tournaments in the temp directory, verifies `%PDF-`, page counts, A4
@@ -473,7 +383,57 @@ MediaBox orientation, embedded fonts and text operators, then launches the real 
 projector synchronisation, mutation isolation, close/reopen snapshot recovery and persisted
 preferences. Temporary PDFs are removed and never enter the repository.
 
+`npm run smoke:packaged` runs against the actual electron-builder output
+(`release/win-unpacked/ArbiterDesk.exe`) with `--user-data-dir` pointing to a temp directory,
+`--host-resolver-rules=MAP * ~NOTFOUND` and dead HTTP(S) proxy variables to simulate an offline
+host. It asserts `app:health` reports `packaged: true`, the native binding and worker paths
+are inside `resources/app.asar.unpacked` and exist, and that running logs contain no
+`ERR_FILE_NOT_FOUND`, no ABI mismatch and no remote HTTP(S) request. Using the real preload
+bridge and native Win32-activated Save/Open dialogs (clipboard/SendKeys), it drives a fictional individual Swiss
+tournament (create, player insert, CSV import, rounds 1–2, results, completion, tie-breaks),
+a team tournament with `B = 6` and reserves (lineup, reserve on board 6, full colour inversion,
+completed round and standings) and then verifies projector loading/read-only exposure,
+all five individual PDF kinds plus a team PDF, JSON export, manual backup/restore, reopening
+and correcting a historical result, and restart persistence of both tournaments, preferences
+and `projector.json`. All smoke files, databases, PDFs and temporary userData are removed
+afterwards; the release directory is never written to by the test.
+
 `npm run rebuild` attempts a source rebuild for Electron and, when the C++ toolchain is not
 available, verifies the ABI-stable Node-API prebuild shipped with `better-sqlite3` 13. The
 verification runs the native module inside the Electron binary. `npm run rebuild:source`
-forces a source rebuild for machines with Visual Studio/Build Tools.
+forces a source rebuild for machines with Visual Studio/Build Tools. `npm run dist` runs
+`npm run rebuild`, `npm run build` and `electron-builder --win --publish never`, so packaging
+never leaves an unverified Node-only native build when Electron starts.
+
+## 8. Packaging and release (Step 7)
+
+`electron-builder.yml` defines the Windows x64 release configuration:
+
+- `appId: com.arbiterdesk.app`, `productName: ArbiterDesk`, local icons in `resources/icon.ico`,
+  per-user NSIS installer (`oneClick: false`, `perMachine: false`, changeable install directory,
+  desktop/start-menu shortcuts, `deleteAppDataOnUninstall: false`) and portable executable.
+- Artifacts use readable names: `release/ArbiterDesk-Setup-0.1.0-x64.exe` and
+  `release/ArbiterDesk-Portable-0.1.0-x64.exe`. `publish: null` and `--publish never` keep
+  release uploads and auto-updaters out of the project; builds are unsigned.
+- `files` includes `out/**/*` and `package.json` only for app code; production dependencies
+  are collected by electron-builder. `asarUnpack` keeps `node_modules/better-sqlite3/**`, all
+  `*.node`, `node_modules/edmonds-blossom/**`, `out/main/workers/**` and
+  `out/main/chunks/**` outside the archive. `npmRebuild: false` avoids electron-builder
+  rebuilding native modules after our own `npm run rebuild` verification.
+- Preload entries (`index`, `projector`, `print`) are self-contained files; projector and print
+  HTML/CSS/JS and bundled local fonts are included in `out/renderer`. Production CSP remains
+  `connect-src 'none'` on all three pages.
+- User-writable state is outside installation/asar: tournament `.db` files and `backups/` are
+  chosen/created by the user; `preferences.json` and `projector.json` live in
+  `%APPDATA%\ArbiterDesk` (Electron `userData`). No database or preference is ever created in
+  the install directory.
+- `release/`, `dist/`, `out/`, `*.db`, `*.db-wal`, `*.db-shm`, `*.sqlite*` and `backups/` are
+  ignored; installers, build output and test databases are never committed.
+- `.github/workflows/ci.yml` runs on `windows-latest`: `npm ci`, typecheck, full tests, build
+  and `smoke:main`; a packaging job runs `npm run dist` and uploads the installer/portable as
+  workflow artifacts with `contents: read` permissions and no secrets/release publication.
+
+Packaged layout and native path resolution are documented in section 2. The packaged offline
+smoke (`scripts/smoke-packaged.mjs`) covers the executable, native module unpacking, pairing
+worker, projector/PDF pages and persistence; native installer clicks, code signing and physical
+multi-monitor placement remain manual desktop checks.

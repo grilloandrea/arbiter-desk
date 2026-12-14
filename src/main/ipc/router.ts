@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain } from 'electron'
 import type { WebContents } from 'electron'
 import { IPC_CHANNELS, type HealthInfo } from '../../shared/ipc'
 import type { IpcResponse, TournamentUpdatedEvent } from '../../shared/domain'
+import { currentNativeBindingPath } from '../db/connection'
 import { AppError, toIpcError } from '../errors'
 import { broadcastTournamentUpdated } from './broadcast'
 import {
@@ -35,7 +36,10 @@ import {
 } from './validation'
 import { DialogService } from '../services/dialogService'
 import { ImportService } from '../services/importService'
-import { createDefaultPairingRunner } from '../services/pairingRunner'
+import {
+  createDefaultPairingRunner,
+  defaultPairingWorkerFile
+} from '../services/pairingRunner'
 import { PlayerService } from '../services/playerService'
 import { PreferencesService } from '../services/preferencesService'
 import { PrintService } from '../services/printService'
@@ -131,6 +135,9 @@ export function registerIpcRouter(
       nodeVersion: process.versions.node,
       platform: process.platform,
       offline: true,
+      packaged: app.isPackaged,
+      nativeModulePath: currentNativeBindingPath(),
+      pairingWorkerPath: defaultPairingWorkerFile(),
       database: {
         state: database.state,
         journalMode: database.journalMode
