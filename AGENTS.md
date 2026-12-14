@@ -11,11 +11,11 @@ VegaTeam, and must not use their proprietary code or assets.
 
 Repository: `arbiter-desk`
 
-Current status: **Step 5 complete.** The pure pairing and standings engines, SQLite migration,
+Current status: **Step 6 complete.** The pure pairing and standings engines, SQLite migration,
 Main services, secure IPC, dashboard, roster/team management, CSV/XLSX import, backups,
-portability and the operational round manager (generation, editable drafts, warnings, team
-lineups, results, completion/reopening, stale detection and standings) are implemented and
-tested. Projector/PDF and packaging remain intentionally unimplemented.
+portability, the operational round manager, the read-only synchronized projector window and
+native A4 PDF documents (roster, pairings, score sheets, standings, crosstable) are
+implemented and tested. Packaging remains intentionally unimplemented (Step 7).
 
 ## 2. Non-negotiable constraints
 
@@ -29,6 +29,8 @@ tested. Projector/PDF and packaging remain intentionally unimplemented.
 - Chess engines must be deterministic, pure and testable without Electron.
 - Snapshot before every round generation/regeneration and every retroactive recalculation.
 - Manual arbitration overrides are allowed but must be visible, recorded and auditable.
+- The projector is read-only: Main rejects every mutation/admin call from a `PROJECTOR`
+  window; the hidden print window (`PRINT` role) only receives one immutable document.
 - Never claim FIDE Dutch C.04.3 certification or complete FIDE C.07 2026 compliance.
 
 ## 3. Fixed stack and versions
@@ -68,30 +70,45 @@ Projector renderer ──────┼── preload/contextBridge ── Main
 Current implementation:
 
 - `src/main/index.ts` — app lifecycle, single-instance lock, global window hardening.
-- `src/main/windows/mainWindow.ts` — secure `BrowserWindow`.
+- `src/main/windows/{mainWindow,projectorWindow,printWindow,loadRendererPage}.ts` — secure
+  admin/projector windows, hidden print document window and multi-page renderer loader.
 - `src/main/security/hardenSession.ts` — denies remote network, permissions, downloads.
 - `src/main/security/networkPolicy.ts` — pure allow/deny policy with tests.
-- `src/main/security/trustedSenders.ts` — IPC sender allowlist with ADMIN/PROJECTOR roles.
-- `src/main/ipc/router.ts` — typed IPC handlers, DTO validation and native dialogs.
+- `src/main/security/trustedSenders.ts` — IPC sender allowlist with `ADMIN`/`PROJECTOR`/`PRINT`
+  roles.
+- `src/main/ipc/router.ts` — typed IPC handlers, DTO validation, sender-role guards and native
+  dialogs.
 - `src/main/ipc/broadcast.ts` — post-commit `tournament:updated` fan-out.
 - `src/main/db/connection.ts` — SQLite factory, pragmas and `DatabaseManager`.
 - `src/main/db/migrations/v1.ts` + `migrate.ts` — complete schema v1 migration runner.
 - `src/main/db/repositories` — prepared-statement tournament, team, player, audit, round,
   match, game and pairing-warning reads/writes.
 - `src/main/services` — session/command queue, tournament, player, team, preferences, dialogs,
-  import, backup/restore, JSON portability and the round manager (`roundService`,
-  `roundData`, `pairingRunner`).
+  import, backup/restore, JSON portability, the round manager (`roundService`, `roundData`,
+  `pairingRunner`), `projectorService` (window/prefs/read model) and `printService` +
+  `printData` (immutable model, hidden print window, `printToPDF`, atomic save).
 - `src/main/workers/pairingWorker.ts` — worker entry point for the pure Swiss engine.
-- `src/preload/index.ts` — typed `window.arbiterDesk` bridge, including the `rounds` API.
+- `src/preload/index.ts` — typed `window.arbiterDesk` bridge (`rounds`, admin projector and
+  PDF export); `projector.ts` read-only `window.arbiterProjector`; `print.ts` narrow
+  `window.arbiterPrint`. All three are self-contained sandboxed preload files.
+- `src/renderer/projector.html` + `src/projector/*` — virtualised, high-contrast read-only
+  projector (pairings/standings, themes, auto-scroll, reduced-motion).
+- `src/renderer/print.html` + `src/print/*` — hidden immutable-document print renderer with
+  A4 `@page`/`@media print`, repeated headers, controlled page breaks, cut-out score sheets
+  and landscape crosstable.
 - `src/renderer/src/features` — admin dashboard, tournament form, players/teams CRUD,
-  import wizard, backups, portability, round manager and standings screens.
-- `src/shared` — IPC/domain types and `_x2` score helpers.
+  import wizard, backups, portability, round manager, standings, `ProjectorModal`,
+  `PrintModal` and shared `FilterControls`.
+- `src/shared` — IPC/domain types, `print.ts` document contracts and `projector.ts`
+  read-only/reload contracts, plus `_x2` score helpers.
 - `src/core/pairing` — pure ranking, availability/BYE, colours, weighted Swiss, Berger and
   team-board helpers.
 - `src/core/standings` — pure scoring, encounter ledger, BH/BH-C1/SB/GP/DE/WIN/BWG, group
   partitioning and deterministic traces.
 - `src/core/rounds` — pure round history, cached-match scoring, draft validation and
   non-blocking warning analysis.
+- `src/core/print` — pure quick filters, paginated roster/pairings/score-sheet/standings/
+  crosstable builders and safe PDF naming.
 - `src/core/utils` — deterministic compare helpers, Mulberry32 seeded PRNG and canonical
   JSON/hash helpers.
 
@@ -100,25 +117,28 @@ Implemented and remaining architecture:
 - Main owns a single-writer command queue and one open tournament connection.
 - Every mutation runs in a transaction, increments `tournaments.revision`, appends
   `audit_log`, commits, then broadcasts `tournament:updated` to all windows.
-- The projector is planned as a separate window with read-only preload; Main rejects mutations
-  from a non-ADMIN role.
+- The projector is a separate `BrowserWindow` with a read-only preload registered as
+  `PROJECTOR`; Main rejects mutations and projector admin calls from it. The hidden print
+  window is `PRINT` and only accesses its immutable job document and readiness signal.
 - Swiss pairing runs in `worker_threads`; Berger generation is deterministic and cheap enough
   to run in process. The worker receives only a plain pairing snapshot.
 - A pairing computed by the worker is committed only if the tournament revision still matches
   the revision captured before the worker started.
-- Engine modules live under `src/core/pairing`, `src/core/standings` and `src/core/rounds`,
-  with no Electron, filesystem or SQLite imports.
+- Engine modules under `src/core/pairing`, `src/core/standings`, `src/core/rounds` and
+  `src/core/print` have no Electron, filesystem or SQLite imports.
 
 ## 5. Folder structure
 
 ```text
 docs/                 architecture, database, ipc, rules, testing
-scripts/              smoke-main.mjs, smoke-worker.cjs, rebuild-native.mjs, verify-native.cjs
+scripts/              smoke-main.mjs, smoke-rounds (npm), smoke-step6.mjs + harnesses,
+                      smoke-worker.cjs, rebuild-native.mjs, verify-native.cjs
 src/
   core/
     pairing/          ranking, availability, colours, matching, Swiss, Berger, team boards
     standings/        scoring, encounters, tie-breaks, ranking, traces
     rounds/           round history, cached scoring, draft validation, warning analysis
+    print/            filters, roster, pairings, score sheets, standings, crosstable, naming
     utils/            deterministic compare, seeded PRNG, canonical JSON/hash
     types.ts          pure engine contracts
     index.ts          public engine exports
@@ -126,16 +146,18 @@ src/
     db/               connection, migrations, mappers, repositories
     ipc/              router, DTO validation, post-commit broadcast
     security/         network, session, sender roles
-    services/         session/queue, tournament, player, team, import, backup, JSON, round manager
-    windows/          window factories
+    services/         session/queue, tournament, player, team, import, backup, JSON, round
+                      manager, projector, print/PDF
+    windows/          main/projector/print window factories and page loader
     workers/          pairingWorker.ts (pure Swiss engine in a worker thread)
-  preload/            typed contextBridge API
-  renderer/           React admin dashboard, workspace, round manager and standings
-  shared/             IPC/domain types, half-point helpers
+  preload/            index.ts, projector.ts (read-only), print.ts (job hand-off)
+  renderer/           index.html admin SPA, projector.html, print.html and renderer src
+  shared/             IPC/domain/print/projector types, half-point helpers
 tests/
-  unit/               pure Vitest tests
+  unit/               pure Vitest tests (engines, print builders, projector sync, DTOs)
   property/           fast-check pairing/standings invariants
-  integration/        migrations, repositories, services, import, backup, portability, rounds
+  integration/        migrations, repositories, services, import, backup, portability, rounds,
+                      projector read model/print model, IPC role guard
 AGENTS.md
 electron.vite.config.ts
 vitest.config.ts
@@ -155,6 +177,7 @@ npm run rebuild:source # force @electron/rebuild (requires C++ build tools)
 npm run rebuild:node   # better-sqlite3 for local Node
 npm run smoke:main
 npm run smoke:rounds   # full round-manager integration flow
+npm run smoke:step6    # projector runtime sync/security + all PDF exports (temp only)
 ```
 
 ABI rule:
@@ -167,8 +190,11 @@ ABI rule:
   Visual Studio Build Tools.
 - Node-hosted database tests built from source require `npm run rebuild:node`, then
   `npm run rebuild` again for Electron.
-- Step 1–3 Vitest tests are pure; Step 4–5 integration tests load `better-sqlite3` on temporary
+- Step 1–3 Vitest tests are pure; Step 4–6 integration tests load `better-sqlite3` on temporary
   files and use the ABI-stable Node-API prebuild.
+- `npm run smoke:step6` requires `npm run build` first: it bundles temporary Electron harnesses
+  into the ignored `out/` folder, generates PDFs and projector runtime checks with temp
+  `userData`, then removes all generated harness/PDF artifacts.
 - `npm run smoke:main` bundles the real connection module and runs it through the Electron
   binary with `ELECTRON_RUN_AS_NODE=1`, so it always uses the Electron ABI.
 - `npm run build` emits `out/main/workers/pairingWorker.js` plus a shared chunk. The worker
@@ -544,6 +570,53 @@ point; WIN and BWG are plain counts. No floating-point value is accumulated.
 - Future pairings are not auto-regenerated; mark them stale via `input_hash`.
 - Regeneration requires explicit confirmation and a new snapshot.
 
+### Projector and print/PDF (Step 6)
+
+- `projector.html` is a separate movable/fullscreen `BrowserWindow` with read-only preload
+  `window.arbiterProjector` (`getSnapshot`, `onTournamentUpdated`, `onProjectorUpdated`).
+  Main rejects every mutation and `projector:update`/open/close admin call from a `PROJECTOR`
+  sender with `FORBIDDEN`.
+- Admin selects projector view (`PAIRINGS`/`STANDINGS`), round, quick filter, display,
+  fullscreen, dark/light theme and auto-scroll speed. A null round uses the latest generated
+  round; pairings show that round; standings include non-DRAFT rounds up to that round.
+- On open/reload/visibility the projector always fetches a full snapshot. On
+  `tournament:updated` it compares `tournamentId`/`revision`, ignores stale and
+  backup/export events, reloads only mapped scopes, and performs a full reload on
+  close/restore/tournament switch. Selection changes are applied atomically with reloaded
+  data.
+- Projector lists are virtualised without limits; data refresh preserves scroll position and
+  only selection changes reset it. Optional rAF auto-scroll pauses on hover/wheel/touch/
+  pointer/key interaction and is disabled when `prefers-reduced-motion` is reduce. Local
+  Inter/JetBrains Mono fonts, tabular numerals, high-contrast dark/light themes, no editing.
+- `userData/projector.json` stores display id, window bounds, fullscreen, view/round/filter,
+  theme and auto-scroll settings. Default display prefers a connected secondary display.
+- Quick filters: `age = category_reference_year - birth_year`; `UNDER N` selects
+  `age <= N`, `OVER N` selects `age >= N`; `FEMALE` is `gender = 'F'`; `ELO_BAND` checks
+  Elo (FIDE positive, else FSI; team average for team standings). Missing year data excludes
+  Under/Over. Filters never change official ranking: filtered standings keep absolute
+  rank/position/tie-breaks plus a sequential filter position. Team standings only allow
+  `ALL`/`ELO_BAND`; roster filters always apply to players.
+- Pure `src/core/print` builders create immutable A4 models: Lista Iscritti (TPN, name,
+  title/category, federation, Elo fallback, team/club, age band), Abbinamenti del Turno
+  (table, White/Black or Casa/Ospite, all boards), Segnapunti ritagliabili (dashed cut-out
+  cards, tournament/round/table/participants, signatures, result boxes/circles; no stored
+  result is included), Classifica Finale (position, primary score, GP, V/P/S and configured
+  tie-break columns; filtered absolute positions) and Tabellone Incrociato (individual/team,
+  double rounds, colour/round on every encounter, team match + board points, landscape,
+  column/row pagination).
+- Pagination is computed in pure code and every printed page repeats the header/footer:
+  roster/standings 16 rows; pairings weighted to avoid splitting a team match; individual
+  score sheets 8 cards per sheet and team card count from board count (>=1); crosstable
+  18 columns x 14 rows per page. Print CSS defines `@page` A4 with 10 mm margins,
+  `.print-page` fixed sheet size, `page-break` control, `print-color-adjust: exact`, an
+  explicit `@media print` block and local fonts.
+- `print.html` is loaded in a hidden `PRINT`-role window with a dedicated preload. Main
+  captures one consistent DB read, stores the immutable document by webContents id, waits
+  for `document.fonts.ready` + two animation frames + `print:ready` diagnostics, rejects
+  `PRINT_LAYOUT_OVERFLOW` if any sheet overflows, calls `webContents.printToPDF` (A4,
+  background, landscape when needed, CSS page size, tagged/outline) and saves via native
+  dialog to a temp file + atomic rename. Print window never observes tournament events.
+
 ## 10. IPC and security
 
 - `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`.
@@ -551,17 +624,26 @@ point; WIN and BWG are plain counts. No floating-point value is accumulated.
 - Production blocks all HTTP(S)/WebSocket traffic; development allows only the exact Vite
   host.
 - Production CSP: `connect-src 'none'`, no objects, frames or forms.
-- IPC handlers validate sender identity and role. Mutating channels require `ADMIN`; a future
-  projector is `PROJECTOR` and read-only.
-- Every new handler validates its DTO in Main before calling a service.
+- IPC handlers validate sender identity and role. Mutating channels require `ADMIN`; the
+  projector is `PROJECTOR` (read-only); the hidden print window is `PRINT` (only
+  `print:getDocument`/`print:ready`). Non-print senders are rejected on print channels and
+  print senders on all other trusted channels.
+- Every new handler validates its DTO in Main before calling a service, including projector
+  update/snapshot/scopes, print filters/requests/overflow diagnostics.
 - The renderer never receives `ipcRenderer`, SQL, a database handle or an arbitrary path.
 - Files are selected and written through native dialogs in Main. `openRecent` accepts an opaque
-  recent id from `userData/preferences.json`, never a path from the renderer.
+  recent id from `userData/preferences.json`, never a path from the renderer. PDF destinations
+  come only from the native save dialog.
 - `tournament:updated` carries `tournamentId`, `revision`, `scope`, `reason` and optional
   `roundNumber`; it is sent only after commit to every trusted window.
-- The renderer invalidates and re-reads `tournament:getSnapshot` and `preferences:get`.
+- `projector:updated` carries `{ kind, open, state }` to ADMIN/PROJECTOR windows when admin
+  projector preferences or window state change.
+- The admin renderer invalidates and re-reads `tournament:getSnapshot` and `preferences:get`;
+  the projector reconciles `tournamentId`/`revision` and partially reloads scopes.
 - All responses carry a revision where relevant; renderers ignore stale responses.
 - Broadcast `tournament:updated` only after commit.
+- Preload entries (`index`, `projector`, `print`) are self-contained files with inlined IPC
+  channel literals so sandboxed preloads never need local `require()` chunks.
 
 ## 11. Step checklist
 
@@ -576,7 +658,9 @@ point; WIN and BWG are plain counts. No floating-point value is accumulated.
 - [x] **Step 5 — Round manager:** worker Swiss generation, verified snapshots, editable drafts,
   warnings, colour inversion, team lineups, keyboard results, completion/reopening, stale
   detection and standings UI.
-- [ ] **Step 6 — Projector and PDF:** synchronized second window, print documents.
+- [x] **Step 6 — Projector and PDF:** read-only synchronized second window with virtualised
+  high-contrast views/auto-scroll/preferences, native A4 print documents (roster, pairings,
+  blank score sheets, filtered standings, landscape crosstable), runtime and PDF tests.
 - [ ] **Step 7 — Packaging and portfolio:** electron-builder, asarUnpack, offline smoke,
   professional README.
 
@@ -683,9 +767,51 @@ Only mark a step complete after its verification commands pass.
   colour inversion; Berger schedule/withdrawal/late-entry rejection; reserve-aware lineups for
   B = 1, 4, 7; team board GP/MP updates; match forfeit; published lineup correction with
   snapshot; cached-score divergence detection.
-- Git hygiene — no `.db`, `.db-wal`, `.db-shm`, `backups/`, `out/` or `node_modules/` tracked.
+- Git hygiene - no `.db`, `.db-wal`, `.db-shm`, `backups/`, `out/` or `node_modules/` tracked.
 
-## 12. Build workflow (every step 2–7)
+### Step 6 verification log
+
+- `npm run typecheck` - passed for Main/preload/shared and renderer.
+- `npm test` - 28 test files, 221 tests passed (unit + property + integration). New Step 6
+  suites: `printDocuments.test.ts`, `projectorSync.test.ts`, `step6Validation.test.ts`,
+  `projectorPrint.test.ts`, `ipcRoleGuard.test.ts`.
+- `npm run build` - passed; emits `out/main/index.js`, worker + shared Swiss chunk,
+  self-contained `out/preload/{index,projector,print}.js` (no shared preload chunks),
+  `out/renderer/{index,projector,print}.html` and bundled local woff2 fonts. Production CSP
+  on all three pages keeps `connect-src 'none'`.
+- `npm run rebuild` - source rebuild unavailable (no Visual Studio); Node-API prebuild
+  verified under Electron 45.7.0 / SQLite 3.54.1 / ABI 150.
+- `npm run smoke:main` - passed: pragmas, WAL, FULL, busy timeout and write/read round trip.
+- `npm run smoke:rounds` - passed; 18 round-manager integration tests on temporary databases.
+- `npm run smoke:step6` - passed:
+  - 17 PDF documents generated in the OS temp directory for individual (34 players, long
+    names, two rounds, ties/filters) and team (4 teams, B=20) tournaments plus a double
+    round-robin crosstable; total 2,313,665 bytes; every file non-empty and starts with
+    `%PDF-`;
+  - every PDF page count equals its pure model page count, MediaBox is A4 portrait or A4
+    landscape (crosstable), embedded font resources are present and inflated content
+    streams contain text operators (`Tj`/`TJ`), confirming selectable text;
+  - print renderer reported zero overflowing A4 sheets (`PRINT_LAYOUT_OVERFLOW` guard);
+  - real built app via CDP: seeded 48-player tournament opened, projector opened and read
+    only preload exposed only `getSnapshot`/`onTournamentUpdated`/`onProjectorUpdated`,
+    `window.arbiterDesk`/`require`/`process` absent, CSP `connect-src 'none'`, local Inter
+    font loaded from `file://` stylesheets, zero remote resources;
+  - projector virtualised 12 of 24 pairing rows and 16 of 48 standings rows; Admin result
+    change (`1-0` to `0-1` and back) refreshed projector after commit; filtered standings
+    showed `Pos. ass.` and filter tags with absolute rank; close projector + result change
+    + reopen reloaded a complete fresh snapshot; `userData/projector.json` persisted theme,
+    view/round, display id and bounds;
+  - projector and admin had zero console/runtime errors; IPC role unit/integration tests
+    confirmed Main rejects mutations and projector controls from `PROJECTOR` with `FORBIDDEN`.
+- Visual/print structure - checked via A4 MediaBox orientation, exact page count vs pure
+  pagination (repeated per-page header/footer), no layout overflow, and DOM/CSS inspection of
+  dashed cut-out score cards, blank result spaces, landscape crosstable headers/legend and
+  embedded local fonts. Native save-dialog click and physical second-monitor fullscreen
+  placement remain manual desktop checks (not automatable in the offline smoke).
+- Git hygiene - no test PDFs, harness bundles, `.db`, `backups/`, `out/` or `node_modules/`
+  tracked; all generated smoke artifacts removed.
+
+## 12. Build workflow (every step 2-7)
 
 1. Read `AGENTS.md` and the relevant docs.
 2. Check `git status`; never overwrite uncommitted user work.
@@ -696,10 +822,26 @@ Only mark a step complete after its verification commands pass.
 7. Commit with Conventional Commits and push to `origin main`.
 8. Report actual command results; never claim a failed or skipped check as passed.
 
-## 13. Known issues / limitations (Step 5)
+## 13. Known issues / limitations (Step 6)
 
-- Projector/print belongs to Step 6; packaging/installer to Step 7. The round manager is
-  implemented only in the admin workspace.
+- Packaging/installer belongs to Step 7. The built projector/print pages, preloads, pairing
+  worker/chunk and native SQLite binary must all be included/unpacked in the packaged app.
+- Native save dialogs and real second-monitor fullscreen behavior are wired through Electron
+  and covered by unit/runtime checks except the actual OS dialog click and physical
+  multi-monitor placement; those remain a manual desktop check.
+- The projector recomputes its selected read model in Main on each reload (no persistent
+  read-model cache) and virtualises by estimated row height; very tall 20-board team matches
+  reserve height per board.
+- Projector auto-scroll loops to top after a short bottom pause and is intentionally disabled
+  under `prefers-reduced-motion: reduce` (footer explains this).
+- Print pages use explicit pure pagination; the print renderer refuses export with
+  `PRINT_LAYOUT_OVERFLOW` instead of clipping. Generated PDFs are tagged Chromium PDFs with
+  embedded local fonts; PDF/A archival compliance is not claimed.
+- Quick-filter semantics are custom and explicit: `UNDER N` is `age <= N`, `OVER N` is
+  `age >= N`, with `age = category_reference_year - birth_year`; team standings support only
+  `ALL`/`ELO_BAND`. They are not a FIDE category eligibility engine.
+- `npm run smoke:step6` writes PDFs/harness bundles only under the OS temp directory and
+  ignored `out/`, then deletes them; no PDFs are tracked in git.
 - Visual Studio/C++ build tools are absent on the current development machine, so
   `npm run rebuild` uses the verified Node-API prebuild fallback. `npm run rebuild:node` also
   fails to compile from source; the Node-API prebuild still loads in Node-hosted tests.
@@ -711,7 +853,9 @@ Only mark a step complete after its verification commands pass.
   a declared risk until SheetJS publishes a fixed npm release.
 - Health IPC reports the database as `closed` until a tournament is created or opened.
 - `npm run smoke:main` creates and deletes a database under the OS temp directory;
-  `npm run smoke:rounds` runs the round-manager integration flow on temporary databases.
+  `npm run smoke:rounds` runs the round-manager integration flow on temporary databases;
+  `npm run smoke:step6` builds temporary harnesses in `out/`, generates PDFs and projector
+  runtime checks in temp directories, and removes all generated files.
 - Player/team/round tables render inside scroll containers but are not windowed; very large
   fields rely on the browser's table rendering until a virtual list is added later.
 - Import duplicate detection uses FIDE id when present, otherwise normalized last/first name
@@ -750,10 +894,13 @@ Only mark a step complete after its verification commands pass.
 - Round completion does not automatically complete the tournament. The existing tournament
   status command remains the explicit action; reopening a completed round reopens the
   tournament if needed.
-- The pairing worker is emitted as `out/main/workers/pairingWorker.js` plus a shared chunk. In
-  an asar-packaged build these files must be unpacked (`asarUnpack`) so `worker_threads` can
-  load them; this is a Step 7 packaging requirement.
-- `round:getState` recomputes the standings and canonical hashes on demand. It is deterministic
-  but O(rounds²) for stale detection; very large tournaments may need a cached read model.
-- The round manager does not virtualise very large tables and does not include an end-to-end
-  native-dialog UI test; services, IPC DTOs and the built renderer are verified separately.
+- The pairing worker is emitted as `out/main/workers/pairingWorker.js` plus a shared chunk.
+  In an asar-packaged build these files must be unpacked (`asarUnpack`) so `worker_threads`
+  can load them; the projector/print HTML and preload entries must also be present in the
+  packaged renderer/preload output (Step 7).
+- `round:getState`/`projector:getSnapshot` recompute standings and canonical hashes on demand.
+  They are deterministic but O(rounds²) for stale detection; very large tournaments may need a
+  cached read model.
+- The admin tables are not virtualised; projector lists are virtualised. Native save dialogs
+  and physical second-screen placement are verified manually while services, IPC role
+  guards, built renderer, PDF output and projector runtime sync are automated.

@@ -27,6 +27,20 @@ import type {
   TournamentRecord,
   TournamentUpdatedEvent
 } from '../../shared/domain'
+import type { PrintFilter } from '../../shared/print'
+import type {
+  ProjectorPairingsView,
+  ProjectorRoundOverview,
+  ProjectorScope,
+  ProjectorStandingRowView,
+  ProjectorStandingsView,
+  ProjectorTournamentView
+} from '../../shared/projector'
+import {
+  describePrintFilter,
+  matchesPrintFilter,
+  normalizePrintFilter
+} from '../../core/print/filters'
 import { hashCanonical } from '../../core/utils/canonical'
 import { generateBergerSchedule } from '../../core/pairing/berger'
 import { buildTeamGames, selectTeamFormation } from '../../core/pairing/teamBoards'
@@ -1007,6 +1021,220 @@ export class RoundService {
       standings: this.standingsView(context),
       participants: this.participantViews(context),
       cacheWarnings
+    }
+  }
+
+  /**
+   * Read-only projector projection. Partial requests rebuild only the
+   * requested scopes so a projector event handler can avoid reloading data
+   * that did not change. The underlying read is still one serialised snapshot.
+   */
+  async getProjectorReadModel(
+    selection: { readonly roundNumber: number | null; readonly filter: PrintFilter },
+    scopes?: readonly ProjectorScope[]
+  ): Promise<{
+    readonly tournamentId: string
+    readonly revision: number
+    readonly tournament?: ProjectorTournamentView
+    readonly rounds?: readonly ProjectorRoundOverview[]
+    readonly pairings?: ProjectorPairingsView | null
+    readonly standings?: ProjectorStandingsView | null
+  }> {
+    const context = await this.loadContext()
+    const tournament = context.tournament
+    const wants = (scope: ProjectorScope): boolean =>
+      scopes === undefined || scopes.includes(scope)
+    const sortedRounds = [...context.rounds].sort(
+      (left, right) => left.row.round_number - right.row.round_number
+    )
+    const selectedRound =
+      selection.roundNumber === null
+        ? sortedRounds[sortedRounds.length - 1] ?? null
+        : sortedRounds.find(
+            (round) => round.row.round_number === selection.roundNumber
+          ) ?? sortedRounds[sortedRounds.length - 1] ?? null
+    const result: {
+      tournamentId: string
+      revision: number
+      tournament?: ProjectorTournamentView
+      rounds?: readonly ProjectorRoundOverview[]
+      pairings?: ProjectorPairingsView | null
+      standings?: ProjectorStandingsView | null
+    } = {
+      tournamentId: tournament.id,
+      revision: tournament.revision
+    }
+
+    if (wants('TOURNAMENT')) {
+      result.tournament = {
+        id: tournament.id,
+        name: tournament.name,
+        mode: tournament.mode,
+        pairingSystem: tournament.pairingSystem,
+        status: tournament.status,
+        revision: tournament.revision,
+        boardsPerTeam: tournament.boardsPerTeam,
+        totalRounds: this.maxRoundNumber(context),
+        tieBreaks: tournament.tieBreaks,
+        categoryReferenceYear: tournament.categoryReferenceYear,
+        updatedAt: tournament.updatedAt
+      }
+      result.rounds = sortedRounds.map((round) => ({
+        roundNumber: round.row.round_number,
+        status: roundStatus(round.row),
+        matchCount: round.matches.length,
+        pendingCount: this.pendingCount(round)
+      }))
+    }
+
+    if (wants('PAIRINGS')) {
+      result.pairings =
+        selectedRound === null
+          ? null
+          : {
+              roundNumber: selectedRound.row.round_number,
+              status: roundStatus(selectedRound.row),
+              generatedAt: selectedRound.row.generated_at,
+              publishedAt: selectedRound.row.published_at,
+              completedAt: selectedRound.row.completed_at,
+              pendingCount: this.pendingCount(selectedRound),
+              matches: selectedRound.matches.map((match) =>
+                this.matchView(context, selectedRound, match)
+              )
+            }
+    }
+
+    if (wants('STANDINGS')) {
+      result.standings = this.projectorStandingsView(
+        context,
+        selectedRound?.row.round_number ?? null,
+        selection.filter
+      )
+    }
+
+    return result
+  }
+
+  private projectorStandingsView(
+    context: LoadedTournament,
+    throughRoundLimit: number | null,
+    requestedFilter: PrintFilter
+  ): ProjectorStandingsView {
+    const tournament = context.tournament
+    const filter = normalizePrintFilter(requestedFilter)
+    const referenceYear = tournament.categoryReferenceYear
+    const filterLabel = describePrintFilter(filter, referenceYear)
+    const allRounds = toStandingsRounds(context.rounds, tournament.mode)
+    const rounds =
+      throughRoundLimit === null
+        ? allRounds
+        : allRounds.filter((round) => round.roundNumber <= throughRoundLimit)
+    const participants =
+      tournament.mode === 'INDIVIDUAL'
+        ? context.players
+            .filter((player) => player.tpn !== null)
+            .map((player) => ({
+              id: player.id,
+              tpn: player.tpn as number,
+              displayName: nameOf(player)
+            }))
+        : context.teams.map((team) => ({
+            id: team.id,
+            tpn: team.tpn,
+            displayName: team.name
+          }))
+    const outcome = calculateStandings(
+      {
+        participants,
+        rounds,
+        config: toStandingsConfig(tournament)
+      },
+      throughRoundLimit ?? undefined
+    )
+
+    if (!outcome.ok) {
+      return {
+        throughRound: null,
+        filter,
+        filterLabel,
+        totalParticipants: 0,
+        rows: [],
+        warnings: [{ code: outcome.error.code, message: outcome.error.message }]
+      }
+    }
+
+    const playersById = new Map(
+      context.players.map((player) => [player.id, player])
+    )
+    const teamsById = new Map(context.teams.map((team) => [team.id, team]))
+    const rows: ProjectorStandingRowView[] = []
+    let filterPosition = 0
+
+    for (const row of outcome.result.rows) {
+      const player = playersById.get(row.entityId)
+      const team = teamsById.get(row.entityId)
+      const subject =
+        tournament.mode === 'INDIVIDUAL'
+          ? {
+              gender: player?.gender ?? null,
+              birthYear: player?.birthYear ?? null,
+              elo:
+                player === undefined
+                  ? null
+                  : player.eloFide > 0
+                    ? player.eloFide
+                    : player.eloFsi > 0
+                      ? player.eloFsi
+                      : null
+            }
+          : {
+              gender: null,
+              birthYear: null,
+              elo:
+                team !== undefined && team.averageElo > 0
+                  ? team.averageElo
+                  : null
+            }
+
+      if (!matchesPrintFilter(subject, filter, referenceYear)) {
+        continue
+      }
+
+      filterPosition += 1
+      rows.push({
+        entityId: row.entityId,
+        tpn: row.tpn,
+        displayName: row.displayName,
+        rank: row.rank,
+        position: row.position,
+        exAequo: row.exAequo,
+        scoreX2: row.scoreX2,
+        gamePointsX2: row.gamePointsX2,
+        matchPointsX2: row.matchPointsX2,
+        wins: row.overTheBoardWins,
+        draws: row.overTheBoardDraws,
+        losses: row.overTheBoardLosses,
+        encounters: row.encounters.length,
+        filterPosition: filter.kind === 'ALL' ? null : filterPosition,
+        tieBreaks: row.tieBreaks.map((tieBreak) => ({
+          code: tieBreak.code,
+          value: tieBreak.value,
+          scale: tieBreak.scale,
+          applicable: tieBreak.applicable
+        }))
+      })
+    }
+
+    return {
+      throughRound: outcome.result.lastIncludedRound,
+      filter,
+      filterLabel,
+      totalParticipants: outcome.result.rows.length,
+      rows,
+      warnings: outcome.result.warnings.map((warning) => ({
+        code: warning.code,
+        message: warning.message
+      }))
     }
   }
 

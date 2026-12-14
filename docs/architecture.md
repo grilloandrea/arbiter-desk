@@ -9,7 +9,8 @@ adds the pure standings and tie-break engine. Step 4 adds SQLite migrations, Mai
 secure IPC and the administrative dashboard for tournaments, teams, rosters, imports,
 backups and portability. Step 5 adds the round manager: worker Swiss generation, editable
 drafts, warnings, team lineups, results, completion/reopening, stale detection and standings.
-The projector and packaging arrive in later steps.
+Step 6 adds the synchronized read-only projector window and native A4 PDF documents through a
+hidden print window and `webContents.printToPDF()`. Packaging arrives in Step 7.
 
 Non-negotiable constraints:
 
@@ -29,12 +30,14 @@ Non-negotiable constraints:
 └───────────────────────────┬─────────────────────────────────────┘
                             │ narrow typed API
 ┌──────────────────────── Renderer: Projector ────────────────────┐
-│ Planned for Step 6. Read-only, high-contrast, no editing.       │
+│ projector.html · read-only bridge · high-contrast · virtualised │
+│ pairings/standings · optional auto-scroll · no edit controls    │
 └───────────────────────────┬─────────────────────────────────────┘
                             │ preload / contextBridge
 ┌──────────────────────── Electron Main ──────────────────────────┐
 │ Window lifecycle · IPC validation · command queue                │
 │ Tournament services · SQLite owner · snapshots · PDF/print       │
+│ PROJECTOR/PRINT roles · hidden print.html · printToPDF           │
 └───────────────┬──────────────────────────────┬──────────────────┘
                 │                              │
        better-sqlite3                 Worker thread
@@ -46,10 +49,12 @@ windows call an explicit API exposed by `src/preload/index.ts`. Step 4 implement
 single-writer session, repositories, audit log, native dialogs, snapshots and the admin UI.
 Step 5 adds the round manager and the worker-backed Swiss generation.
 
-The future projector window will have a separate read-only preload and will not be
-registered as a trusted sender for mutating IPC channels. Swiss pairing runs in a worker thread
-and receives a plain, serialisable snapshot of the tournament state. Standings are pure and
-fast enough to recompute in Main on demand; the round manager read model calls the same engine.
+The projector window has a separate read-only preload (`out/preload/projector.js`), is
+registered as `PROJECTOR` and is rejected by Main for every mutating or admin channel. The
+hidden print window uses a `PRINT` role and can only read its one immutable job document and
+signal font/layout readiness. Swiss pairing runs in a worker thread and receives a plain,
+serialisable snapshot of the tournament state. Standings are pure and fast enough to recompute
+in Main on demand; the round manager, projector and print builders call the same engine.
 
 ## 3. Current folder structure
 
@@ -93,6 +98,17 @@ arbiter-desk/
 │   │   │   ├── index.ts
 │   │   │   ├── score.ts
 │   │   │   └── types.ts
+│   │   ├── print/
+│   │   │   ├── crosstable.ts
+│   │   │   ├── filters.ts
+│   │   │   ├── index.ts
+│   │   │   ├── naming.ts
+│   │   │   ├── pairings.ts
+│   │   │   ├── roster.ts
+│   │   │   ├── scoresheets.ts
+│   │   │   ├── standings.ts
+│   │   │   ├── standingsSource.ts
+│   │   │   └── types.ts
 │   │   ├── utils/
 │   │   │   ├── canonical.ts
 │   │   │   ├── compare.ts
@@ -129,20 +145,30 @@ arbiter-desk/
 │   │   │   ├── playerService.ts
 │   │   │   ├── portabilityService.ts
 │   │   │   ├── preferencesService.ts
+│   │   │   ├── printData.ts
+│   │   │   ├── printService.ts
+│   │   │   ├── projectorService.ts
 │   │   │   ├── roundData.ts
 │   │   │   ├── roundService.ts
 │   │   │   ├── teamService.ts
 │   │   │   ├── tournamentService.ts
 │   │   │   └── tournamentSession.ts
 │   │   ├── windows/
-│   │   │   └── mainWindow.ts
+│   │   │   ├── loadRendererPage.ts
+│   │   │   ├── mainWindow.ts
+│   │   │   ├── printWindow.ts
+│   │   │   └── projectorWindow.ts
 │   │   ├── workers/
 │   │   │   └── pairingWorker.ts
 │   │   └── index.ts
 │   ├── preload/
-│   │   └── index.ts
+│   │   ├── index.ts
+│   │   ├── print.ts
+│   │   └── projector.ts
 │   ├── renderer/
 │   │   ├── index.html
+│   │   ├── print.html
+│   │   ├── projector.html
 │   │   └── src/
 │   │       ├── App.tsx
 │   │       ├── components/
@@ -150,10 +176,21 @@ arbiter-desk/
 │   │       │   └── ui.tsx
 │   │       ├── features/
 │   │       │   ├── HomeDashboard.tsx
+│   │       │   ├── print/
+│   │       │   │   ├── PrintApp.tsx
+│   │       │   │   ├── main.tsx
+│   │       │   │   └── print.css
+│   │       │   ├── projector/
+│   │       │   │   ├── ProjectorApp.tsx
+│   │       │   │   ├── main.tsx
+│   │       │   │   └── projector.css
 │   │       │   └── workspace/
 │   │       │       ├── BackupsPanel.tsx
+│   │       │       ├── FilterControls.tsx
 │   │       │       ├── ImportPanel.tsx
 │   │       │       ├── PlayersPanel.tsx
+│   │       │       ├── PrintModal.tsx
+│   │       │       ├── ProjectorModal.tsx
 │   │       │       ├── RoundManagerPanel.tsx
 │   │       │       ├── SettingsPanel.tsx
 │   │       │       ├── StandingsPanel.tsx
@@ -169,7 +206,9 @@ arbiter-desk/
 │   └── shared/
 │       ├── domain.ts
 │       ├── ipc.ts
-│       └── points.ts
+│       ├── points.ts
+│       ├── print.ts
+│       └── projector.ts
 ├── tests/
 │   ├── helpers/
 │   │   ├── database.ts
@@ -178,8 +217,10 @@ arbiter-desk/
 │   ├── integration/
 │   │   ├── backupPortability.test.ts
 │   │   ├── import.test.ts
+│   │   ├── ipcRoleGuard.test.ts
 │   │   ├── migration.test.ts
 │   │   ├── playersTeams.test.ts
+│   │   ├── projectorPrint.test.ts
 │   │   ├── roundManager.test.ts
 │   │   └── tournamentService.test.ts
 │   ├── property/
@@ -194,6 +235,8 @@ arbiter-desk/
 │       ├── matching.test.ts
 │       ├── networkPolicy.test.ts
 │       ├── points.test.ts
+│       ├── printDocuments.test.ts
+│       ├── projectorSync.test.ts
 │       ├── standings.ranking.test.ts
 │       ├── standings.scoring.test.ts
 │       ├── standings.tiebreaks.test.ts
@@ -207,12 +250,10 @@ arbiter-desk/
 └── package.json
 ```
 
-Planned growth, by step:
+Step 7 growth:
 
-- `src/renderer/projector.html`: second-window entry point (Step 6).
-- Print/PDF services and synchronized projector read model (Step 6).
-- electron-builder packaging, `asarUnpack` for the pairing worker and native SQLite binary
-  (Step 7).
+- electron-builder packaging, `asarUnpack` for the pairing worker, the print/projector
+  preloads/renderer assets and the native SQLite binary.
 
 The Step 2 pairing engine, Step 3 standings engine and Step 5 round helpers are deliberately
 framework-free. `matching.ts` is the only module that imports `edmonds-blossom`; all other
@@ -246,10 +287,15 @@ Additional controls:
 - Downloads are cancelled.
 - HTTP, HTTPS, WebSocket and secure WebSocket requests are filtered at session level.
   Production denies all of them; development allows only the exact Vite host.
-- The preload exposes health, preferences, tournament, player, team, round, import, backup and
-  portability methods. It exposes no raw `ipcRenderer`, path or filesystem primitive.
+- The admin preload exposes health, preferences, tournament, player, team, round, import,
+  backup, portability, admin projector controls and PDF export methods. It exposes no raw
+  `ipcRenderer`, path or filesystem primitive.
+- The projector preload exposes only `getSnapshot`, `onTournamentUpdated` and
+  `onProjectorUpdated`. The print preload exposes only `getDocument` and `markReady`. Both
+  are self-contained files without shared preload chunks.
 - IPC handlers validate the sender against a registry of trusted `webContents` IDs and roles.
-  Mutating channels require an `ADMIN` window.
+  Mutating channels require an `ADMIN` window. `PROJECTOR` is read-only; `PRINT` can access
+  only its print job channels.
 - All file paths used by services come from native dialogs in Main, never from the renderer.
 - The production CSP forbids network connections, objects, frames and forms.
 - The development CSP allows inline scripts and localhost connections because Vite HMR
@@ -350,7 +396,46 @@ The admin renderer gains two tabs:
   forfeit, publish/complete/reopen and an inline standings table.
 - **Classifica**: the full standings view through the last published/completed round.
 
-## 6.4 Persistence, IPC and administrative UI
+## 6.4 Projector window (Step 6)
+
+The projector is a separate `BrowserWindow` loading `projector.html` with the read-only
+`window.arbiterProjector` bridge. It is trusted as `PROJECTOR`; every admin channel and every
+mutation is rejected by Main with `FORBIDDEN`. `ProjectorService` owns:
+
+- the persisted `userData/projector.json` state (view, selected round, filter, theme,
+  auto-scroll flag/speed, display id, bounds and fullscreen);
+- display selection (prefers a connected secondary display by default), F11/Escape
+  full-screen handling and bounds capture;
+- `projector:getSnapshot`, built from one consistent tournament read, supporting full or
+  scope-limited reloads (`TOURNAMENT`, `PAIRINGS`, `STANDINGS`).
+
+On open/reload the projector requests a full snapshot; on `visibilitychange` it resyncs.
+Committed `tournament:updated` events are compared by `tournamentId`/`revision` and mapped to
+the minimum changed scopes (`ROUNDS` → all data scopes, player/team changes → pairings and
+standings, status → tournament, backup/export → none, restore/close → full). The renderer
+virtualises long pairing and standings lists, keys rows stably, resets scroll only on
+selection change and implements optional requestAnimationFrame auto-scroll with interaction
+pause and `prefers-reduced-motion` support. Dark and light high-contrast themes use the
+bundled local fonts and tabular numerals; there are no editing controls.
+
+## 6.5 Native print/PDF (Step 6)
+
+`PrintService` builds immutable paginated documents from one `TournamentSession.read()` via
+the pure builders in `src/core/print`. The model covers roster, round pairings, blank
+cut-out score sheets, final standings with quick filters and a landscape crosstable
+(individual/teams, double rounds, colours and rounds, paginated by column and row blocks).
+Pagination is computed in pure code so every A4 `.print-page` repeats the document header
+and footer, controls page breaks and avoids a single unreadable table.
+
+`src/renderer/print.html` is loaded in a hidden `PRINT`-role window with a dedicated preload.
+The renderer receives only its immutable `PrintDocument`, waits for `document.fonts.ready`
+and two animation frames, measures A4 page overflow and calls `print:ready`. Main rejects
+overflow with `PRINT_LAYOUT_OVERFLOW`, otherwise calls `webContents.printToPDF` with
+`printBackground`, CSS `@page` A4 size and margins, landscape selection for the crosstable,
+tagged PDF and outline generation. The PDF is written to a temporary file and atomically
+renamed into the destination chosen through the native save dialog.
+
+## 6.6 Persistence, IPC and administrative UI
 
 - `src/main/db/migrate.ts` applies embedded migrations and verifies `schema_migrations`,
   `PRAGMA user_version` and the presence of every v1 table.
@@ -365,6 +450,9 @@ The admin renderer gains two tabs:
   round manager and standings.
 - `preferences.json` in `userData` stores recents and last directories. Tournament data stays
   in the individual SQLite file.
+- `projector.json` in `userData` stores projector bounds, selected display/fullscreen, view,
+  selected round, standings quick filter, theme and auto-scroll preferences. It is display
+  state only and never part of a tournament database; no schema migration is needed.
 
 ## 7. Offline verification
 
@@ -379,7 +467,11 @@ The application must remain functional with no network adapter. The current cont
 The smoke test opens a SQLite database in the operating-system temporary directory and
 removes it afterwards. It must never create database files inside the repository.
 `npm run smoke:rounds` runs the complete generate/publish/results/repair/team flow on temporary
-databases.
+databases. `npm run smoke:step6` builds a temporary Electron harness, generates every PDF kind
+for individual and team tournaments in the temp directory, verifies `%PDF-`, page counts, A4
+MediaBox orientation, embedded fonts and text operators, then launches the real app to check
+projector synchronisation, mutation isolation, close/reopen snapshot recovery and persisted
+preferences. Temporary PDFs are removed and never enter the repository.
 
 `npm run rebuild` attempts a source rebuild for Electron and, when the C++ toolchain is not
 available, verifies the ABI-stable Node-API prebuild shipped with `better-sqlite3` 13. The

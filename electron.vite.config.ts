@@ -64,7 +64,14 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()],
     build: {
       rollupOptions: {
-        input: resolve('src/preload/index.ts')
+        input: {
+          index: resolve('src/preload/index.ts'),
+          projector: resolve('src/preload/projector.ts'),
+          print: resolve('src/preload/print.ts')
+        },
+        output: {
+          entryFileNames: '[name].js'
+        }
       }
     }
   },
@@ -80,7 +87,11 @@ export default defineConfig({
     plugins: [react(), contentSecurityPolicyPlugin()],
     build: {
       rollupOptions: {
-        input: resolve('src/renderer/index.html')
+        input: {
+          index: resolve('src/renderer/index.html'),
+          projector: resolve('src/renderer/projector.html'),
+          print: resolve('src/renderer/print.html')
+        }
       }
     }
   }

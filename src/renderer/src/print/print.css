@@ -1,0 +1,665 @@
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: #ffffff;
+  color: #000000;
+  font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  font-size: 8.6pt;
+  line-height: 1.3;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+}
+
+.numeric {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+.print-page {
+  width: 190mm;
+  height: 277mm;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  break-after: page;
+  page-break-after: always;
+  background: #ffffff;
+  color: #000000;
+}
+
+html[data-orientation='landscape'] .print-page {
+  width: 277mm;
+  height: 190mm;
+}
+
+.print-page:last-child {
+  break-after: auto;
+  page-break-after: auto;
+}
+
+@media screen {
+  body {
+    background: #cbd5e1;
+    padding: 14px;
+  }
+
+  .print-page {
+    margin: 0 auto 14px;
+    box-shadow: 0 2px 14px rgba(2, 6, 23, 0.22);
+  }
+}
+
+.print-header {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 6mm;
+  padding-bottom: 1.6mm;
+  margin-bottom: 2.6mm;
+  border-bottom: 1.6pt solid #000000;
+}
+
+.print-header-left {
+  min-width: 0;
+}
+
+.ph-tournament {
+  font-size: 11.5pt;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.ph-doc {
+  margin-top: 0.6mm;
+  font-size: 15pt;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.1;
+}
+
+.ph-subtitle {
+  margin-top: 0.8mm;
+  font-size: 8.4pt;
+  font-weight: 500;
+  color: #1e293b;
+}
+
+.print-header-right {
+  flex: 0 0 auto;
+  text-align: right;
+  font-size: 7.6pt;
+  color: #1e293b;
+  line-height: 1.4;
+  max-width: 72mm;
+}
+
+.print-header-right strong {
+  color: #000000;
+}
+
+.print-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.print-footer {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  gap: 5mm;
+  padding-top: 1mm;
+  margin-top: 2mm;
+  border-top: 0.7pt solid #334155;
+  color: #1e293b;
+  font-size: 7pt;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+th,
+td {
+  border: 0.6pt solid #64748b;
+  padding: 1mm 1.25mm;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+th {
+  background: #e2e8f0;
+  color: #000000;
+  font-size: 7.2pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  text-align: left;
+}
+
+td.right,
+th.right {
+  text-align: right;
+}
+
+td.center,
+th.center {
+  text-align: center;
+}
+
+tr {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.table-note {
+  margin-top: 2.4mm;
+  font-size: 7.4pt;
+  color: #1e293b;
+}
+
+.empty-note {
+  margin: 10mm 0;
+  padding: 6mm;
+  border: 0.8pt dashed #64748b;
+  text-align: center;
+  font-size: 10pt;
+  color: #1e293b;
+}
+
+.name-cell {
+  font-weight: 600;
+}
+
+.subtle {
+  color: #1e293b;
+  font-size: 0.9em;
+}
+
+.truncate-none {
+  overflow-wrap: anywhere;
+}
+
+/* Pairings */
+.pairing-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2.2mm;
+}
+
+.pairing-card {
+  border: 0.8pt solid #334155;
+  border-radius: 1.2mm;
+  padding: 1.8mm 2.2mm;
+  break-inside: avoid;
+  page-break-inside: avoid;
+  background: #ffffff;
+}
+
+.pairing-card.bye {
+  border-style: dashed;
+  background: #f8fafc;
+}
+
+.pairing-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 3mm;
+  margin-bottom: 1.2mm;
+}
+
+.pairing-table {
+  font-weight: 700;
+  font-size: 9pt;
+}
+
+.pairing-status {
+  font-size: 7.2pt;
+  color: #334155;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.pairing-line {
+  display: grid;
+  grid-template-columns: 58mm minmax(0, 1fr) 28mm;
+  gap: 2.5mm;
+  align-items: baseline;
+  font-size: 9pt;
+}
+
+.pairing-line .player {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.pairing-line .player.away {
+  text-align: right;
+}
+
+.pairing-line .result {
+  text-align: center;
+  font-weight: 700;
+  border: 0.7pt solid #334155;
+  border-radius: 0.8mm;
+  padding: 0.4mm 1.2mm;
+  background: #f1f5f9;
+  white-space: nowrap;
+}
+
+.pairing-line .result.pending {
+  color: #475569;
+  background: #ffffff;
+  border-style: dashed;
+}
+
+.color-label {
+  display: inline-block;
+  min-width: 4.2mm;
+  margin-right: 1.2mm;
+  font-size: 7pt;
+  font-weight: 700;
+  text-align: center;
+  color: #334155;
+}
+
+.pairing-team-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 3mm;
+  font-size: 9.4pt;
+  font-weight: 700;
+  margin-bottom: 1mm;
+}
+
+.pairing-team-title .match-points {
+  white-space: nowrap;
+  border: 0.7pt solid #334155;
+  border-radius: 0.8mm;
+  padding: 0.2mm 1.4mm;
+  background: #f1f5f9;
+}
+
+.pairing-boards {
+  width: 100%;
+  font-size: 8pt;
+}
+
+.pairing-boards th,
+.pairing-boards td {
+  padding: 0.55mm 1.1mm;
+  border-color: #94a3b8;
+}
+
+.pairing-boards th {
+  font-size: 6.6pt;
+  background: #f1f5f9;
+}
+
+/* Score sheets */
+.score-grid {
+  display: grid;
+  gap: 4mm;
+  height: 100%;
+  align-content: start;
+}
+
+.score-grid.individual {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(4, minmax(0, 1fr));
+}
+
+.score-grid.team {
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: auto;
+}
+
+.score-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1mm;
+  min-height: 0;
+  padding: 2.4mm 2.6mm;
+  border: 1.2pt dashed #0f172a;
+  border-radius: 1.4mm;
+  background: #ffffff;
+  color: #000000;
+  overflow: hidden;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.score-card::after {
+  content: 'taglia';
+  position: absolute;
+  top: 0.6mm;
+  right: 1.4mm;
+  font-size: 5.6pt;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #64748b;
+}
+
+.score-grid.team .score-card {
+  min-height: 0;
+}
+
+.score-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2mm;
+  padding-bottom: 0.8mm;
+  border-bottom: 0.7pt solid #64748b;
+}
+
+.score-card-tournament {
+  font-size: 7pt;
+  font-weight: 600;
+  color: #1e293b;
+  overflow-wrap: anywhere;
+}
+
+.score-card-round {
+  flex: 0 0 auto;
+  font-size: 7.4pt;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.score-card-names {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 26mm minmax(0, 1fr);
+  align-items: center;
+  gap: 1.8mm;
+  font-size: 9.6pt;
+  font-weight: 700;
+  padding: 0.6mm 0;
+}
+
+.score-card-names .home {
+  overflow-wrap: anywhere;
+}
+
+.score-card-names .away {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.score-card-names .vs {
+  text-align: center;
+  font-size: 7pt;
+  color: #334155;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.score-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3mm;
+  margin-top: auto;
+  padding-top: 1mm;
+}
+
+.score-boxes {
+  display: flex;
+  align-items: center;
+  gap: 1.5mm;
+  font-size: 10pt;
+  font-weight: 700;
+}
+
+.score-box {
+  display: inline-block;
+  width: 13mm;
+  height: 8mm;
+  border: 1pt solid #000000;
+  border-radius: 0.8mm;
+  background: #ffffff;
+}
+
+.score-options {
+  display: flex;
+  gap: 2.4mm;
+  font-size: 7.4pt;
+  font-weight: 500;
+  color: #1e293b;
+}
+
+.score-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 1mm;
+}
+
+.score-check {
+  display: inline-block;
+  width: 3.2mm;
+  height: 3.2mm;
+  border: 0.8pt solid #000000;
+  border-radius: 50%;
+}
+
+.score-boards {
+  width: 100%;
+  font-size: 7.6pt;
+}
+
+.score-boards th,
+.score-boards td {
+  padding: 0.45mm 1mm;
+  border-color: #94a3b8;
+}
+
+.score-boards th {
+  font-size: 6.4pt;
+  background: #f1f5f9;
+}
+
+.score-boards .result-space {
+  display: inline-block;
+  width: 8mm;
+  height: 3.8mm;
+  border: 0.7pt solid #000000;
+  border-radius: 0.6mm;
+  vertical-align: middle;
+}
+
+.score-signature {
+  margin-top: 0.8mm;
+  font-size: 6.6pt;
+  color: #334155;
+  display: flex;
+  justify-content: space-between;
+  gap: 3mm;
+}
+
+/* Crosstable */
+.crosstable-wrap {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.crosstable {
+  font-size: 7.2pt;
+}
+
+.crosstable th,
+.crosstable td {
+  padding: 0.65mm 0.8mm;
+  border-color: #64748b;
+}
+
+.crosstable th.row-head {
+  width: 58mm;
+  text-align: left;
+  vertical-align: middle;
+  font-size: 6.8pt;
+  background: #e2e8f0;
+}
+
+.crosstable th.col-head {
+  height: 31mm;
+  vertical-align: bottom;
+  text-align: center;
+  padding: 0.8mm 0.3mm;
+  background: #f1f5f9;
+}
+
+.crosstable .rotated {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4mm;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  max-height: 29mm;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.05;
+}
+
+.crosstable .rotated .col-tpn {
+  font-weight: 700;
+  font-size: 7.4pt;
+}
+
+.crosstable .rotated .col-name {
+  font-weight: 500;
+  font-size: 6.6pt;
+  color: #1e293b;
+}
+
+.crosstable td.row-label {
+  background: #f8fafc;
+  vertical-align: middle;
+}
+
+.crosstable tr:nth-child(even) td.row-label {
+  background: #f1f5f9;
+}
+
+.crosstable .row-participant {
+  display: flex;
+  gap: 1.2mm;
+  align-items: baseline;
+  font-weight: 600;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
+}
+
+.crosstable .row-rank {
+  flex: 0 0 auto;
+  min-width: 5.5mm;
+  font-weight: 700;
+}
+
+.crosstable td.cell {
+  text-align: center;
+  vertical-align: middle;
+  padding: 0.45mm 0.35mm;
+}
+
+.crosstable td.diagonal {
+  background: #cbd5e1;
+}
+
+.crosstable td.cell-empty {
+  background: #ffffff;
+}
+
+.encounter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.05;
+  min-height: 4.4mm;
+  justify-content: center;
+}
+
+.encounter + .encounter {
+  border-top: 0.4pt dotted #94a3b8;
+  margin-top: 0.3mm;
+  padding-top: 0.3mm;
+}
+
+.encounter .enc-result {
+  font-weight: 700;
+  font-size: 7.6pt;
+}
+
+.encounter.pending .enc-result {
+  color: #475569;
+}
+
+.encounter .enc-meta {
+  font-size: 5.8pt;
+  color: #1e293b;
+  white-space: nowrap;
+}
+
+.encounter .enc-detail {
+  font-size: 5.8pt;
+  color: #1e293b;
+  white-space: nowrap;
+}
+
+.crosstable-legend {
+  margin-top: 1.6mm;
+  font-size: 6.9pt;
+  color: #1e293b;
+  line-height: 1.3;
+}
+
+@media print {
+  html,
+  body {
+    width: auto;
+    height: auto;
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .print-page {
+    margin: 0;
+    box-shadow: none;
+  }
+
+  .print-header {
+    display: flex !important;
+  }
+}
+
+.print-error {
+  padding: 10mm;
+  font-size: 12pt;
+}

@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain } from 'electron'
 import type { WebContents } from 'electron'
 import { IPC_CHANNELS, type HealthInfo } from '../../shared/ipc'
 import type { IpcResponse, TournamentUpdatedEvent } from '../../shared/domain'
-import { toIpcError } from '../errors'
+import { AppError, toIpcError } from '../errors'
 import { broadcastTournamentUpdated } from './broadcast'
 import {
   validateAcknowledgeWarning,
@@ -17,6 +17,10 @@ import {
   validateMatchForfeit,
   validatePlayerCreate,
   validatePlayerUpdate,
+  validatePrintReadyDiagnostics,
+  validatePrintRequest,
+  validateProjectorSnapshotRequest,
+  validateProjectorUpdate,
   validateReorder,
   validateRoundNumber,
   validateRoundResult,
@@ -34,6 +38,8 @@ import { ImportService } from '../services/importService'
 import { createDefaultPairingRunner } from '../services/pairingRunner'
 import { PlayerService } from '../services/playerService'
 import { PreferencesService } from '../services/preferencesService'
+import { PrintService } from '../services/printService'
+import { ProjectorService } from '../services/projectorService'
 import { RoundService } from '../services/roundService'
 import { TeamService } from '../services/teamService'
 import { TournamentService } from '../services/tournamentService'
@@ -55,7 +61,8 @@ function parentWindow(sender: WebContents): BrowserWindow | null {
 
 export function registerIpcRouter(
   isTrusted: SenderGuard,
-  isAdmin: SenderGuard
+  isAdmin: SenderGuard,
+  isPrint: SenderGuard = () => false
 ): void {
   const session = new TournamentSession()
   const preferences = new PreferencesService(app.getPath('userData'))
@@ -77,10 +84,19 @@ export function registerIpcRouter(
     broadcast,
     createDefaultPairingRunner()
   )
+  const projector = new ProjectorService(
+    session,
+    rounds,
+    app.getPath('userData')
+  )
+  const prints = new PrintService(session)
 
   const trusted = (sender: WebContents): void => {
-    if (!isTrusted(sender)) {
-      throw new Error('Rejected IPC call from an untrusted window')
+    if (!isTrusted(sender) || isPrint(sender)) {
+      throw new AppError(
+        'FORBIDDEN',
+        'Rejected IPC call from an untrusted window'
+      )
     }
   }
 
@@ -88,7 +104,19 @@ export function registerIpcRouter(
     trusted(sender)
 
     if (!isAdmin(sender)) {
-      throw new Error('Rejected mutating IPC call from a read-only window')
+      throw new AppError(
+        'FORBIDDEN',
+        'Rejected mutating IPC call from a read-only window'
+      )
+    }
+  }
+
+  const printWindow = (sender: WebContents): void => {
+    if (!isPrint(sender)) {
+      throw new AppError(
+        'FORBIDDEN',
+        'Rejected print IPC call from a non-print window'
+      )
     }
   }
 
@@ -461,6 +489,70 @@ export function registerIpcRouter(
       }
 
       return tournaments.importJson(source, destination)
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.projectorOpen, (event) =>
+    respond(() => {
+      admin(event.sender)
+      return projector.open()
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.projectorClose, (event) =>
+    respond(() => {
+      admin(event.sender)
+      return projector.close()
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.projectorGetAdminState, (event) =>
+    respond(() => {
+      admin(event.sender)
+      return projector.getAdminState()
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.projectorUpdate, (event, inputValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return projector.update(validateProjectorUpdate(inputValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.projectorGetSnapshot, (event, requestValue: unknown) =>
+    respond(() => {
+      trusted(event.sender)
+      return projector.getSnapshot(validateProjectorSnapshotRequest(requestValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.printExportPdf, (event, requestValue: unknown) =>
+    respond(async () => {
+      admin(event.sender)
+      const request = validatePrintRequest(requestValue)
+      const parent = parentWindow(event.sender)
+
+      return prints.exportPdf(request, (suggestedName) =>
+        dialogs.choosePdfExport(parent, suggestedName)
+      )
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.printGetDocument, (event) =>
+    respond(() => {
+      printWindow(event.sender)
+      return prints.getDocumentFor(event.sender.id)
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.printReady, (event, diagnosticsValue: unknown) =>
+    respond(() => {
+      printWindow(event.sender)
+      return prints.markReady(
+        event.sender.id,
+        validatePrintReadyDiagnostics(diagnosticsValue)
+      )
     })
   )
 }

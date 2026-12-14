@@ -20,7 +20,8 @@
     "rebuild:source": "electron-rebuild -f -w better-sqlite3",
     "rebuild:node": "npm rebuild better-sqlite3",
     "smoke:main": "node scripts/smoke-main.mjs",
-    "smoke:rounds": "vitest run tests/integration/roundManager.test.ts"
+    "smoke:rounds": "vitest run tests/integration/roundManager.test.ts",
+    "smoke:step6": "node scripts/smoke-step6.mjs"
   },
   "dependencies": {
     "@fontsource/inter": "5.3.2",

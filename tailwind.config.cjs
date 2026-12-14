@@ -1,6 +1,11 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
-  content: ['./src/renderer/index.html', './src/renderer/src/**/*.{ts,tsx}'],
+  content: [
+    './src/renderer/index.html',
+    './src/renderer/projector.html',
+    './src/renderer/print.html',
+    './src/renderer/src/**/*.{ts,tsx}'
+  ],
   theme: {
     extend: {
       fontFamily: {

@@ -628,3 +628,87 @@ message. They are visible in the UI, can be acknowledged, and never block public
   O(rounds²) for very large tournaments.
 - This is a practical round manager, not a FIDE Dutch C.04.3 transposition engine or a full
   C.07 2026 calculation.
+
+## 15. Projector and print/PDF rules (Step 6)
+
+### Projector read model
+
+- The projector is a separate read-only `BrowserWindow` (`PROJECTOR` role). Main rejects
+  every mutation and every admin projector control call from that sender with `FORBIDDEN`.
+- The Admin selects view (`PAIRINGS`/`STANDINGS`), round and standings quick filter. A null
+  round means the latest generated round. Pairings show that round; standings include only
+  non-DRAFT rounds up to the selected round.
+- Opening or reloading always fetches a complete snapshot. `visibilitychange` also requests a
+  full resync. Committed `tournament:updated` events are compared by `tournamentId`/`revision`:
+  stale events are ignored, backup/export events are ignored, scope-mapped changes reload only
+  the needed sections and restore/close triggers a full reload.
+- Quick filters never alter the official standings calculation. Filtered rows retain the
+  official absolute rank/position and tie-break values; a sequential `filterPosition` is shown
+  separately.
+- Long lists are virtualised without imposing limits. Data refresh preserves scroll position;
+  scroll resets only when the Admin changes the selection. Optional auto-scroll pauses on
+  pointer hover, wheel, touch, pointer-down or keyboard interaction and is disabled under
+  `prefers-reduced-motion`.
+- Theme, auto-scroll speed, view/round/filter, selected display, fullscreen and window bounds
+  are stored in `userData/projector.json`. The default display is a connected secondary screen
+  when present; the window remains movable and supports F11 fullscreen / Escape exit.
+
+### Quick filters
+
+- `category_reference_year` is the reference year. Age is
+  `category_reference_year - birth_year`; missing birth year or reference year excludes the
+  participant from Under/Over results.
+- `UNDER N` selects `age <= N` (FIDE-style year categories); `OVER N` selects `age >= N`.
+- `FEMALE` selects `gender = 'F'`. `ELO_BAND` compares `eloMin <= Elo <= eloMax` using the Elo
+  FIDE if positive, otherwise Elo FSI (or the team average Elo for team standings).
+- Team standings only support `ALL` and `ELO_BAND`; individual gender/birth filters do not
+  apply to team participants. Roster filters always apply to players (also in team mode).
+- Age-band labels for the roster are U8/U10/U12/U14/U16/U18/U20, Senior (<50), Over 50 and
+  Over 65.
+
+### PDF documents
+
+- Every document is built once from a consistent database read and paginated in pure code.
+  The hidden `PRINT` window receives the immutable model and never listens to tournament
+  updates; an in-flight PDF cannot change mid-page.
+- A4 portrait for roster, pairings, score sheets and standings; A4 landscape for crosstables.
+  CSS `@page`, 10 mm margins, controlled page breaks, repeated per-page document headers and
+  footers, `print-color-adjust: exact`, local bundled fonts and tagged PDF output.
+- Print pagination: roster/standings 16 rows per page; pairings split by weighted line units
+  without splitting a team match; score sheets follow card height (8 individual cards per
+  sheet, team cards sized by board count with at least one card per sheet); crosstable is
+  chunked by columns (18) and rows (14) per sheet, repeating row labels and rotated headers.
+- Renderer waits for `document.fonts.ready` and layout frames, then reports overflow pages;
+  Main refuses to export with `PRINT_LAYOUT_OVERFLOW` instead of silently clipping content.
+- Lista Iscritti: TPN, name, title/category, federation, displayed Elo (FIDE then FSI
+  fallback), team/club and age band. Team mode lists players grouped by team TPN/roster order.
+- Abbinamenti del Turno: table, White/Black or Home/Away and every board for team matches,
+  including all entries of the selected round (DRAFT included if explicitly printed).
+- Segnapunti ritagliabili: dashed cut-out cards with tournament, round, table, participants,
+  signatures and blank result boxes/circles; stored results are not included in the model or
+  prefilled.
+- Classifica Finale: official position (ex aequo marker) and primary score, GP,
+  V/P/S and all configured tie-break columns; filtered output shows absolute position plus
+  filter position and states that the official ranking is unchanged.
+- Tabellone Incrociato: results from the row participant's point of view, round number and
+  colour label (W/B for individual, HOME/AWAY for teams) on every available encounter; double
+  rounds show both encounters; team cells also show match points and board points; pending
+  encounters show `–`.
+- PDF saving uses a native save dialog, a temporary file in the destination directory and
+  atomic rename. Test/PDF artifacts stay in the OS temp directory and are removed after smoke
+  tests.
+
+### Step 6 known limits
+
+- The projector recomputes the selected read model in Main on each reload (no persistent
+  read-model cache) and virtualises rows only by estimated row height; very long team match
+  rows reserve extra height per board.
+- Auto-scroll loops from the bottom back to the top after a short pause and is intentionally
+  disabled when `prefers-reduced-motion: reduce` is active; this is reported in the footer.
+- PDF/A archival compliance is not claimed; generated PDFs are standard tagged PDFs from
+  Chromium `printToPDF` with embedded local fonts.
+- The hidden print window and the projector window rely on the built `out/renderer` pages and
+  preload entries; Step 7 must unpack/bundle them together with the worker and native module.
+- Native save dialogs and real second-monitor fullscreen behavior still require a manual
+  desktop check on the target machine; the automated smoke verifies the main IPC role guard,
+  runtime projection updates, persisted bounds/preferences and PDF generation.

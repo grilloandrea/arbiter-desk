@@ -34,6 +34,19 @@ import type {
   TournamentUpdatedEvent,
   TransferPlayerInput
 } from './domain'
+import type {
+  PdfExportResult,
+  PrintDocument,
+  PrintReadyDiagnostics,
+  PrintRequest
+} from './print'
+import type {
+  ProjectorAdminState,
+  ProjectorSnapshot,
+  ProjectorSnapshotRequest,
+  ProjectorUpdateInput,
+  ProjectorUpdatedEvent
+} from './projector'
 
 export const IPC_CHANNELS = {
   health: 'app:health',
@@ -77,6 +90,15 @@ export const IPC_CHANNELS = {
   importDatabase: 'files:importDatabase',
   exportJson: 'files:exportJson',
   importJson: 'files:importJson',
+  projectorOpen: 'projector:open',
+  projectorClose: 'projector:close',
+  projectorGetAdminState: 'projector:getAdminState',
+  projectorUpdate: 'projector:update',
+  projectorGetSnapshot: 'projector:getSnapshot',
+  projectorUpdated: 'projector:updated',
+  printExportPdf: 'print:exportPdf',
+  printGetDocument: 'print:getDocument',
+  printReady: 'print:ready',
   tournamentUpdated: 'tournament:updated'
 } as const
 
@@ -216,6 +238,48 @@ export interface ArbiterDeskApi {
     readonly exportJson: () => Promise<IpcResponse<ExportResult | null>>
     readonly importJson: () => Promise<IpcResponse<TournamentSnapshot | null>>
   }
+  readonly projector: {
+    readonly getAdminState: () => Promise<IpcResponse<ProjectorAdminState>>
+    readonly open: () => Promise<IpcResponse<ProjectorAdminState>>
+    readonly close: () => Promise<IpcResponse<ProjectorAdminState>>
+    readonly update: (
+      input: ProjectorUpdateInput
+    ) => Promise<IpcResponse<ProjectorAdminState>>
+    readonly onUpdated: (
+      listener: (event: ProjectorUpdatedEvent) => void
+    ) => () => void
+  }
+  readonly print: {
+    readonly exportPdf: (
+      request: PrintRequest
+    ) => Promise<IpcResponse<PdfExportResult | null>>
+  }
+}
+
+/**
+ * Read-only bridge exposed to the projector BrowserWindow. There is no method
+ * that can mutate tournament data or application preferences.
+ */
+export interface ArbiterProjectorApi {
+  readonly getSnapshot: (
+    request?: ProjectorSnapshotRequest
+  ) => Promise<IpcResponse<ProjectorSnapshot>>
+  readonly onTournamentUpdated: (
+    listener: (event: TournamentUpdatedEvent) => void
+  ) => () => void
+  readonly onProjectorUpdated: (
+    listener: (event: ProjectorUpdatedEvent) => void
+  ) => () => void
+}
+
+/**
+ * Narrow bridge exposed only to the hidden print document window.
+ */
+export interface ArbiterPrintApi {
+  readonly getDocument: () => Promise<IpcResponse<PrintDocument>>
+  readonly markReady: (
+    diagnostics?: PrintReadyDiagnostics
+  ) => Promise<IpcResponse<boolean>>
 }
 
 export type { TournamentRecord }

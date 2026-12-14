@@ -2,10 +2,10 @@
 
 Offline-first desktop application for individual and team chess tournaments.
 
-> **Status: Step 5 of 7 — round manager.** The runtime, secure IPC bridge, SQLite
-> migration, pure pairing/standings engines, dashboard, roster management, import, backups,
-> portability and the operational round flow are in place. Projector/PDF and packaging are
-> implemented in later steps.
+> **Status: Step 6 of 7 — projector and PDF/print.** The runtime, secure IPC bridge,
+> SQLite migration, pure pairing/standings engines, dashboard, roster management, import,
+> backups, portability, the operational round flow, the read-only synchronized projector
+> and native A4 PDF documents are in place. Packaging is implemented in Step 7.
 
 ## Why
 
@@ -32,6 +32,13 @@ automatic updates.
 - Operational round manager: verified generation snapshots, worker-based Swiss pairing,
   editable drafts, persistent non-blocking warnings, colour inversion, team lineups,
   keyboard result entry, round completion/reopening and automatic stale-pairing detection.
+- Read-only projector window: separate `PROJECTOR` role, synchronous full snapshot on
+  open/reload, scope-minimal event refresh, virtualised long lists, high-contrast dark/light
+  themes, persisted screen/bounds, optional reduced-motion-aware auto-scroll.
+- Native A4 PDF documents through Electron `printToPDF`: roster, round pairings, blank
+  cut-out score sheets, final standings with quick filters and landscape crosstable
+  (individual and teams, double rounds, colours/rounds), with repeated headers, page breaks,
+  local font embedding, selectable text and temp-file atomic saves.
 - Pure TypeScript core with Vitest unit tests, fast-check properties and integration tests
   on temporary SQLite files.
 
@@ -44,7 +51,7 @@ automatic updates.
 - Vitest + fast-check for pure engine tests and integration tests
 - Weighted Blossom matching via `edmonds-blossom`
 - Local `papaparse` and `xlsx` for CSV/XLSX import
-- Native PDF printing through Electron in a later step
+- Native PDF printing through Electron `printToPDF` and a hidden local print window
 
 ## Quick start
 
@@ -69,6 +76,7 @@ npm run rebuild:source # force @electron/rebuild (requires C++ build tools)
 npm run rebuild:node   # better-sqlite3 for local Node
 npm run smoke:main     # SQLite smoke test using Electron's ABI
 npm run smoke:rounds   # full round-manager integration flow
+npm run smoke:step6    # projector runtime sync/security and all PDF exports
 ```
 
 `better-sqlite3` 13 ships ABI-stable Node-API prebuilds. `npm run rebuild` still attempts a

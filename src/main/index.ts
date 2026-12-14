@@ -2,7 +2,12 @@ import { app, BrowserWindow, session } from 'electron'
 import { databaseManager } from './db/connection'
 import { registerIpcRouter } from './ipc/router'
 import { hardenSession } from './security/hardenSession'
-import { isAdminSender, isTrustedSender, trustSender } from './security/trustedSenders'
+import {
+  isAdminSender,
+  isPrintSender,
+  isTrustedSender,
+  trustSender
+} from './security/trustedSenders'
 import { createMainWindow } from './windows/mainWindow'
 
 app.setName('ArbiterDesk')
@@ -41,7 +46,7 @@ if (!hasSingleInstanceLock) {
 
   app.whenReady().then(() => {
     hardenSession(session.defaultSession)
-    registerIpcRouter(isTrustedSender, isAdminSender)
+    registerIpcRouter(isTrustedSender, isAdminSender, isPrintSender)
 
     mainWindow = createMainWindow()
     trustSender(mainWindow.webContents)

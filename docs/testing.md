@@ -143,8 +143,8 @@ path is used.
   files, restore, DB export/import, JSON export/import and malformed JSON rejection.
 - `import.test.ts`: Italian and English CSV headers, XLSX values, invalid rows, SKIP/UPDATE/
   CREATE duplicate strategies, all-invalid no-op.
-- `trustedSenders.test.ts` and `ipcValidation.test.ts`: ADMIN/PROJECTOR roles, DTO checks,
-  tie-break validation and plain-file-name restrictions.
+- `trustedSenders.test.ts` and `ipcValidation.test.ts`: ADMIN/PROJECTOR/PRINT roles, DTO
+  checks, tie-break validation and plain-file-name restrictions.
 - All integration tests create their databases under `os.tmpdir()` and remove them afterwards;
   nothing is written inside the repository.
 
@@ -173,6 +173,38 @@ path is used.
 - whole-match forfeit values and completion;
 - published lineup correction requiring confirmation and a snapshot;
 - cached-score divergence detection.
+
+### Projector and print/PDF tests (Step 6)
+
+- `tests/unit/printDocuments.test.ts`: age bands and Under/Over/Elo quick filters; roster
+  fields and Elo fallback; filtered absolute ranking; ex aequo ties; 37-player roster and
+  36-player standings pagination; 20-board team pairings/score sheets; blank score-sheet
+  model (no stored results); crosstable double rounds with colour/round and team board detail;
+  25-participant crosstable column/row pagination; structured `ROUND_NOT_FOUND`; document
+  dispatcher and safe PDF naming.
+- `tests/unit/projectorSync.test.ts`: scope-minimal event mapping, stale-revision ignore,
+  backup/export ignore, tournament switch/close and restore full reloads.
+- `tests/unit/step6Validation.test.ts`: print filters, print requests, print-ready overflow
+  diagnostics and projector update/snapshot DTO validation.
+- `tests/integration/projectorPrint.test.ts`: projector read model reflects committed results
+  and revision changes, historical round selection, partial scope responses, filters preserving
+  absolute positions, round-bound standings; `PrintService.buildDocument` for all five document
+  kinds including team B=20, filtered standings, immutable build-time snapshot and unknown
+  round errors.
+- `tests/integration/ipcRoleGuard.test.ts`: Main rejects mutations and projector controls from
+  the `PROJECTOR` role and untrusted senders with `FORBIDDEN`, allows the read-only projector
+  snapshot, rejects trusted admin reads from the `PRINT` role and rejects print channels from
+  non-print senders.
+- `npm run smoke:step6`: builds a temporary Electron harness against the built print page and
+  preload, generates every PDF kind for individual and team (B=20) tournaments plus double
+  round-robin crosstable and quick filters, then verifies non-empty files, `%PDF-` signature,
+  exact page count vs model, A4 portrait/landscape MediaBox, embedded fonts and text operators.
+  It also launches the real built app with temporary `userData`, checks projector read-only
+  preload and CSP, virtualised DOM counts, result update propagation after commit, filtered
+  standings absolute rank, close/reopen full snapshot recovery, persisted
+  `projector.json` preferences/bounds, local fonts/stylesheets and zero renderer errors.
+- All test PDFs, harness bundles and userData stay under the OS temporary directory and are
+  removed; none are written inside the repository.
 
 ## 5. Smoke test guarantee
 
@@ -229,12 +261,13 @@ Step 5 (workflow) — implemented:
 - team lineups for B = 1, 4, 7 and vacancy forfeits;
 - cached GP/MP verification.
 
-Step 6 (projector/print):
+Step 6 (projector/print) — implemented:
 
 - read-only IPC rejection for projector window;
 - snapshot refresh after missed events;
-- PDF signature and page structure checks;
-- long names, many participants and high board counts.
+- PDF signature, `%PDF-`, page count/A4 MediaBox/fonts/text selectable checks;
+- long names, many participants, ties, double round robin, B=20 and quick filters;
+- live projector update from an Admin result commit and close/reopen snapshot recovery.
 
 Step 7 (release):
 

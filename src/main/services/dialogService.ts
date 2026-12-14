@@ -152,6 +152,27 @@ export class DialogService {
     return path
   }
 
+  async choosePdfExport(
+    parent: BrowserWindow | null,
+    suggestedName: string
+  ): Promise<string | null> {
+    const path = await showSave(
+      parent,
+      [{ name: 'Documento PDF', extensions: ['pdf'] }],
+      this.preferences.get().lastExportDirectory === null
+        ? suggestedName
+        : join(this.preferences.get().lastExportDirectory as string, suggestedName)
+    )
+
+    if (path === null) {
+      return null
+    }
+
+    const destination = path.toLowerCase().endsWith('.pdf') ? path : `${path}.pdf`
+    remember(this.preferences, 'export', destination)
+    return destination
+  }
+
   async chooseDatabaseImport(parent: BrowserWindow | null): Promise<string | null> {
     return this.chooseTournament(parent)
   }

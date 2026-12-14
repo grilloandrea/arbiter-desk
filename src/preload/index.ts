@@ -37,6 +37,12 @@ import type {
   TournamentUpdatedEvent,
   TransferPlayerInput
 } from '../shared/domain'
+import type { PdfExportResult, PrintRequest } from '../shared/print'
+import type {
+  ProjectorAdminState,
+  ProjectorUpdateInput,
+  ProjectorUpdatedEvent
+} from '../shared/projector'
 
 const invoke = <T>(channel: string, ...args: readonly unknown[]): Promise<IpcResponse<T>> =>
   ipcRenderer.invoke(channel, ...args) as Promise<IpcResponse<T>>
@@ -139,6 +145,32 @@ const api: ArbiterDeskApi = {
     importDatabase: () => invoke<TournamentSnapshot | null>(IPC_CHANNELS.importDatabase),
     exportJson: () => invoke<ExportResult | null>(IPC_CHANNELS.exportJson),
     importJson: () => invoke<TournamentSnapshot | null>(IPC_CHANNELS.importJson)
+  },
+  projector: {
+    getAdminState: () =>
+      invoke<ProjectorAdminState>(IPC_CHANNELS.projectorGetAdminState),
+    open: () => invoke<ProjectorAdminState>(IPC_CHANNELS.projectorOpen),
+    close: () => invoke<ProjectorAdminState>(IPC_CHANNELS.projectorClose),
+    update: (input: ProjectorUpdateInput) =>
+      invoke<ProjectorAdminState>(IPC_CHANNELS.projectorUpdate, input),
+    onUpdated: (listener) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        payload: ProjectorUpdatedEvent
+      ): void => {
+        listener(payload)
+      }
+
+      ipcRenderer.on(IPC_CHANNELS.projectorUpdated, handler)
+
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.projectorUpdated, handler)
+      }
+    }
+  },
+  print: {
+    exportPdf: (request: PrintRequest) =>
+      invoke<PdfExportResult | null>(IPC_CHANNELS.printExportPdf, request)
   }
 }
 

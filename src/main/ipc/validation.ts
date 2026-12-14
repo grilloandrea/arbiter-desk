@@ -37,6 +37,19 @@ import type {
   TournamentStatus,
   TransferPlayerInput
 } from '../../shared/domain'
+import type {
+  PrintDocumentKind,
+  PrintFilter,
+  PrintReadyDiagnostics,
+  PrintRequest
+} from '../../shared/print'
+import type {
+  ProjectorScope,
+  ProjectorSnapshotRequest,
+  ProjectorTheme,
+  ProjectorUpdateInput,
+  ProjectorView
+} from '../../shared/projector'
 
 const TIE_BREAKS: readonly TieBreakCode[] = [
   'BH-C1',
@@ -661,4 +674,212 @@ export function validateAvailability(value: unknown): AvailabilityInput {
         ? undefined
         : validateRoundNumber(input.roundNumber)
   }
+}
+
+const PRINT_KINDS: readonly PrintDocumentKind[] = [
+  'ROSTER',
+  'PAIRINGS',
+  'SCORESHEETS',
+  'STANDINGS',
+  'CROSSTABLE'
+]
+
+const PROJECTOR_VIEWS: readonly ProjectorView[] = ['PAIRINGS', 'STANDINGS']
+const PROJECTOR_THEMES: readonly ProjectorTheme[] = ['dark', 'light']
+const PROJECTOR_SCOPES: readonly ProjectorScope[] = [
+  'TOURNAMENT',
+  'PAIRINGS',
+  'STANDINGS'
+]
+
+export function validatePrintFilter(value: unknown): PrintFilter {
+  const input = record(value, 'filter')
+  const kind = input.kind
+
+  if (kind === 'ALL') {
+    return { kind: 'ALL' }
+  }
+
+  if (kind === 'FEMALE') {
+    return { kind: 'FEMALE' }
+  }
+
+  if (kind === 'UNDER' || kind === 'OVER') {
+    return {
+      kind,
+      ageLimit: integer(input.ageLimit, 'filter.ageLimit', 1, 120)
+    }
+  }
+
+  if (kind === 'ELO_BAND') {
+    const eloMin =
+      input.eloMin === undefined || input.eloMin === null
+        ? null
+        : integer(input.eloMin, 'filter.eloMin', 0, 4000)
+    const eloMax =
+      input.eloMax === undefined || input.eloMax === null
+        ? null
+        : integer(input.eloMax, 'filter.eloMax', 0, 4000)
+
+    if (eloMin === null && eloMax === null) {
+      invalid('filter.eloMin or filter.eloMax is required for ELO_BAND')
+    }
+
+    if (eloMin !== null && eloMax !== null && eloMin > eloMax) {
+      invalid('filter.eloMin must not exceed filter.eloMax')
+    }
+
+    return { kind: 'ELO_BAND', eloMin, eloMax }
+  }
+
+  invalid('filter.kind must be ALL, FEMALE, UNDER, OVER or ELO_BAND')
+}
+
+export function validatePrintRequest(value: unknown): PrintRequest {
+  const input = record(value, 'printRequest')
+  const kind = input.kind as PrintDocumentKind
+
+  if (!PRINT_KINDS.includes(kind)) {
+    invalid('print kind must be ROSTER, PAIRINGS, SCORESHEETS, STANDINGS or CROSSTABLE')
+  }
+
+  const roundNumber =
+    input.roundNumber === undefined || input.roundNumber === null
+      ? null
+      : validateRoundNumber(input.roundNumber)
+  const filter =
+    input.filter === undefined || input.filter === null
+      ? undefined
+      : validatePrintFilter(input.filter)
+
+  return {
+    kind,
+    ...(roundNumber === null ? {} : { roundNumber }),
+    ...(filter === undefined ? {} : { filter })
+  }
+}
+
+export function validatePrintReadyDiagnostics(
+  value: unknown
+): PrintReadyDiagnostics | undefined {
+  if (value === null || value === undefined) {
+    return undefined
+  }
+
+  const input = record(value, 'printDiagnostics')
+
+  if (!Array.isArray(input.overflowPages)) {
+    invalid('printDiagnostics.overflowPages must be an array')
+  }
+
+  const overflowPages = input.overflowPages.map((entry, index) =>
+    integer(entry, `printDiagnostics.overflowPages[${index}]`, 1, 100_000)
+  )
+
+  return { overflowPages: [...new Set(overflowPages)] }
+}
+
+export function validateProjectorSnapshotRequest(
+  value: unknown
+): ProjectorSnapshotRequest {
+  if (value === null || value === undefined) {
+    return {}
+  }
+
+  const input = record(value, 'projectorSnapshot')
+
+  if (input.scopes === undefined || input.scopes === null) {
+    return {}
+  }
+
+  if (!Array.isArray(input.scopes)) {
+    invalid('projector snapshot scopes must be an array')
+  }
+
+  const scopes: ProjectorScope[] = []
+  const seen = new Set<string>()
+
+  for (const entry of input.scopes) {
+    if (typeof entry !== 'string' || !PROJECTOR_SCOPES.includes(entry as ProjectorScope)) {
+      invalid('projector snapshot scope is invalid')
+    }
+
+    if (!seen.has(entry)) {
+      seen.add(entry)
+      scopes.push(entry as ProjectorScope)
+    }
+  }
+
+  return { scopes }
+}
+
+export function validateProjectorUpdate(value: unknown): ProjectorUpdateInput {
+  const input = record(value, 'projectorUpdate')
+  const update: {
+    view?: ProjectorView
+    roundNumber?: number | null
+    filter?: PrintFilter
+    theme?: ProjectorTheme
+    autoScroll?: boolean
+    autoScrollSpeed?: number
+    fullscreen?: boolean
+    displayId?: number | null
+  } = {}
+
+  if (input.view !== undefined) {
+    if (!PROJECTOR_VIEWS.includes(input.view as ProjectorView)) {
+      invalid('projector view must be PAIRINGS or STANDINGS')
+    }
+
+    update.view = input.view as ProjectorView
+  }
+
+  if (input.roundNumber !== undefined) {
+    update.roundNumber =
+      input.roundNumber === null ? null : validateRoundNumber(input.roundNumber)
+  }
+
+  if (input.filter !== undefined) {
+    update.filter = validatePrintFilter(input.filter)
+  }
+
+  if (input.theme !== undefined) {
+    if (!PROJECTOR_THEMES.includes(input.theme as ProjectorTheme)) {
+      invalid('projector theme must be dark or light')
+    }
+
+    update.theme = input.theme as ProjectorTheme
+  }
+
+  if (input.autoScroll !== undefined) {
+    update.autoScroll = boolean(input.autoScroll, 'projector autoScroll')
+  }
+
+  if (input.autoScrollSpeed !== undefined) {
+    update.autoScrollSpeed = integer(
+      input.autoScrollSpeed,
+      'projector autoScrollSpeed',
+      4,
+      300
+    )
+  }
+
+  if (input.fullscreen !== undefined) {
+    update.fullscreen = boolean(input.fullscreen, 'projector fullscreen')
+  }
+
+  if (input.displayId !== undefined) {
+    if (input.displayId === null) {
+      update.displayId = null
+    } else if (
+      typeof input.displayId !== 'number' ||
+      !Number.isSafeInteger(input.displayId)
+    ) {
+      invalid('projector displayId must be an integer or null')
+    } else {
+      update.displayId = input.displayId
+    }
+  }
+
+  return update
 }

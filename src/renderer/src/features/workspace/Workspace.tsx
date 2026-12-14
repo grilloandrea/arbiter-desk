@@ -4,6 +4,8 @@ import {
   CheckCircle2,
   ChevronLeft,
   FileSpreadsheet,
+  Monitor,
+  Printer,
   Settings2,
   ShieldCheck,
   Swords,
@@ -18,6 +20,8 @@ import { Badge, Button, Panel } from '../../components/ui'
 import { BackupsPanel } from './BackupsPanel'
 import { ImportPanel } from './ImportPanel'
 import { PlayersPanel } from './PlayersPanel'
+import { PrintModal } from './PrintModal'
+import { ProjectorModal } from './ProjectorModal'
 import { RoundManagerPanel } from './RoundManagerPanel'
 import { SettingsPanel } from './SettingsPanel'
 import { StandingsPanel } from './StandingsPanel'
@@ -55,6 +59,8 @@ export function Workspace({
 }): JSX.Element {
   const [tab, setTab] = useState<Tab>('rounds')
   const [busy, setBusy] = useState(false)
+  const [projectorOpen, setProjectorOpen] = useState(false)
+  const [printOpen, setPrintOpen] = useState(false)
   const tournament = snapshot.tournament
   const status = tournament.status
   const availableTabs = TABS.filter(
@@ -128,6 +134,14 @@ export function Workspace({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <Button onClick={() => setProjectorOpen(true)}>
+                <Monitor size={14} />
+                Projector
+              </Button>
+              <Button onClick={() => setPrintOpen(true)}>
+                <Printer size={14} />
+                Stampe PDF
+              </Button>
               {status === 'SETUP' ? (
                 <Button
                   variant="primary"
@@ -221,6 +235,11 @@ export function Workspace({
           Creato {formatDate(tournament.createdAt)} · aggiornato {formatDate(tournament.updatedAt)} · file
           locale SQLite con WAL e synchronous FULL.
         </footer>
+
+        {projectorOpen ? (
+          <ProjectorModal onClose={() => setProjectorOpen(false)} />
+        ) : null}
+        {printOpen ? <PrintModal onClose={() => setPrintOpen(false)} /> : null}
       </div>
     </WorkspaceContext.Provider>
   )

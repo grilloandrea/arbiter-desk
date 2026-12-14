@@ -7,7 +7,10 @@
   script.
 - The Main process validates every DTO before touching a service or a database.
 - The Main process checks the sender identity and role. Mutating channels accept only an
-  `ADMIN` window; the future projector window will be `PROJECTOR` and read-only.
+  `ADMIN` window; the projector window is `PROJECTOR` and read-only, and the hidden print
+  window is `PRINT` with access only to the document hand-off channels. A mutation or
+  projector-control call from a `PROJECTOR` window returns `FORBIDDEN` before reaching any
+  service.
 - No channel accepts a filesystem path from the renderer. Files are chosen and written through
   native dialogs in Main.
 - Every mutation is serialised through the single-writer tournament queue, commits in one
@@ -61,6 +64,15 @@
 | `files:importDatabase` | invoke | admin | — (native dialogs) | `IpcResponse<TournamentSnapshot \| null>` |
 | `files:exportJson` | invoke | admin | — (native dialog) | `IpcResponse<ExportResult \| null>` |
 | `files:importJson` | invoke | admin | — (native dialogs) | `IpcResponse<TournamentSnapshot \| null>` |
+| `projector:open` | invoke | admin | — | `IpcResponse<ProjectorAdminState>` |
+| `projector:close` | invoke | admin | — | `IpcResponse<ProjectorAdminState>` |
+| `projector:getAdminState` | invoke | admin | — | `IpcResponse<ProjectorAdminState>` |
+| `projector:update` | invoke | admin | `ProjectorUpdateInput` | `IpcResponse<ProjectorAdminState>` |
+| `projector:getSnapshot` | invoke | trusted (ADMIN/PROJECTOR) | `ProjectorSnapshotRequest` | `IpcResponse<ProjectorSnapshot>` |
+| `projector:updated` | event | ADMIN/PROJECTOR | `ProjectorUpdatedEvent` | — |
+| `print:exportPdf` | invoke | admin | `PrintRequest` | `IpcResponse<PdfExportResult \| null>` |
+| `print:getDocument` | invoke | PRINT only | — | `IpcResponse<PrintDocument>` |
+| `print:ready` | invoke | PRINT only | `PrintReadyDiagnostics?` | `IpcResponse<boolean>` |
 | `tournament:updated` | event | trusted receivers | `TournamentUpdatedEvent` | — |
 
 ## 3. Event payload
@@ -85,9 +97,76 @@ interface TournamentUpdatedEvent {
 }
 ```
 
-The event is sent after commit to every trusted window. The renderer calls
-`tournament.getSnapshot()` and `preferences.get()` again. A stale response is discarded by
-comparing its revision with the event revision in future consumers.
+The event is sent after commit to every trusted window. The admin renderer calls
+`tournament.getSnapshot()` and `preferences.get()` again. The projector compares
+`tournamentId`/`revision` and reloads only the affected read-model scopes through
+`projector:getSnapshot({ scopes })`; a stale response is ignored. `BACKUP` and `EXPORT`
+events are ignored by the projector. `RESTORE` or a `TOURNAMENT`/`CLOSED` event triggers a
+full snapshot reload.
+
+### Projector channels and window role
+
+`projector:open` creates the second `BrowserWindow` (`projector.html`) with a dedicated
+read-only preload (`window.arbiterProjector`) and registers it as `PROJECTOR`. Its only IPC
+methods are `getSnapshot`, `onTournamentUpdated` and `onProjectorUpdated`; it has no edit
+control and no `window.arbiterDesk` bridge. Main rejects any mutating channel or
+`projector:update` call from that sender with `FORBIDDEN`.
+
+`ProjectorUpdateInput` is controlled by Admin and persisted in `userData/projector.json`
+together with screen/bounds and display preferences:
+
+```ts
+ProjectorUpdateInput = {
+  view?: 'PAIRINGS' | 'STANDINGS';
+  roundNumber?: number | null; // null = latest generated round
+  filter?: PrintFilter;
+  theme?: 'dark' | 'light';
+  autoScroll?: boolean;
+  autoScrollSpeed?: number; // 4..300 px/s
+  fullscreen?: boolean;
+  displayId?: number | null; // null = secondary display when present
+};
+```
+
+`projector:getSnapshot` accepts `{ scopes?: ('TOURNAMENT'|'PAIRINGS'|'STANDINGS')[] }`.
+Without scopes it returns a complete snapshot (tournament, round list, pairings of the
+selected round, standings through the selected round and the current public state). With
+scopes it returns the revision/state plus only the requested data sections. On open/reload
+the projector always requests the full snapshot. The selected round drives pairings and
+the standings cutoff; quick filters preserve the official absolute rank and add a
+sequential filter position. The projector virtualises long pairing/standings lists,
+supports reduced-motion, pauses auto-scroll on interaction and applies no data-driven
+scroll reset.
+
+### PDF/print channels and window role
+
+Admin calls `print:exportPdf` with a `PrintRequest`:
+
+```ts
+PrintRequest = {
+  kind: 'ROSTER' | 'PAIRINGS' | 'SCORESHEETS' | 'STANDINGS' | 'CROSSTABLE';
+  roundNumber?: number | null; // pairings/score sheets; null = latest round
+  filter?: PrintFilter;
+};
+
+PrintFilter =
+  | { kind: 'ALL' }
+  | { kind: 'FEMALE' }
+  | { kind: 'UNDER'; ageLimit: number }
+  | { kind: 'OVER'; ageLimit: number }
+  | { kind: 'ELO_BAND'; eloMin?: number | null; eloMax?: number | null };
+```
+
+Main reads one consistent database snapshot, builds an immutable print model (paginated
+A4 documents) and opens a hidden `print.html` window registered as `PRINT`. The window calls
+`print:getDocument` once, renders the document with local fonts, waits for
+`document.fonts.ready` and layout frames, then calls `print:ready` with layout overflow
+diagnostics. Main rejects `PRINT_LAYOUT_OVERFLOW` if any A4 sheet overflows, calls
+`webContents.printToPDF` (`printBackground`, `A4`, landscape for crosstable, tagged PDF,
+CSS page size) and writes the result through a temporary file plus atomic rename chosen by
+the native save dialog. The print window never subscribes to `tournament:updated`, so
+concurrent tournament changes cannot alter an in-flight PDF. A `PRINT` sender is refused on
+all non-print channels; a non-`PRINT` sender is refused on `print:getDocument`/`print:ready`.
 
 ## 4. Round manager flow
 
@@ -170,8 +249,11 @@ Validation and domain errors carry stable codes such as `INVALID_INPUT`, `DUPLIC
 
 - `tournament:openDialog`, `files:importDatabase`, `files:importJson` and `import:analyze`
   open native dialogs in Main.
-- Export/save destinations are chosen in Main and written with temporary files plus atomic
-  rename.
+- Export/save destinations, including `print:exportPdf` PDF destinations, are chosen in Main
+  through native dialogs and written with temporary files plus atomic rename.
+- `userData/projector.json` stores projector window bounds, selected display, view/round,
+  theme, auto-scroll speed and the standings quick filter. It is never a tournament
+  database and no file path is accepted from a renderer.
 - `tournament:openRecent` accepts only an opaque recent id from `userData/preferences.json`;
   the path never comes from the renderer.
 - `backup:restore` accepts a plain backup file name, validates the strict

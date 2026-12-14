@@ -1,10 +1,16 @@
 /// <reference types="vite/client" />
 
-import type { ArbiterDeskApi } from '@shared/ipc'
+import type {
+  ArbiterDeskApi,
+  ArbiterPrintApi,
+  ArbiterProjectorApi
+} from '@shared/ipc'
 
 declare global {
   interface Window {
     readonly arbiterDesk: ArbiterDeskApi
+    readonly arbiterProjector: ArbiterProjectorApi
+    readonly arbiterPrint: ArbiterPrintApi
   }
 }
 
