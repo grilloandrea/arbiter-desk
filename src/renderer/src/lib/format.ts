@@ -1,20 +1,58 @@
-import type { IpcResponse } from '@shared/domain'
+import type { IpcResponse } from '../../../shared/domain'
 import type {
   PairingSystem,
   TournamentMode,
   TournamentStatus
-} from '@shared/domain'
+} from '../../../shared/domain'
+import { friendlyErrorCode, tieBreakLabel as tieBreakText, tournamentStatusLabel } from './labels'
+
+export interface ErrorPresentation {
+  readonly message: string
+  readonly detail: string | null
+}
+
+/** Renderer error carrying the IPC code and the raw detail for the technical panel. */
+export class UiError extends Error {
+  constructor(
+    readonly code: string,
+    readonly rawMessage: string,
+    readonly details?: Readonly<Record<string, unknown>>,
+    friendly?: string
+  ) {
+    super(friendly ?? friendlyErrorCode(code))
+    this.name = 'UiError'
+  }
+}
 
 export function unwrap<T>(response: IpcResponse<T>): T {
   if (!response.ok) {
-    throw new Error(response.error.message)
+    throw new UiError(response.error.code, response.error.message, response.error.details)
   }
 
   return response.data
 }
 
+export function presentError(error: unknown): ErrorPresentation {
+  if (error instanceof UiError) {
+    return {
+      message: error.message,
+      detail: [error.code, error.rawMessage].filter((part) => part !== '').join(' · ')
+    }
+  }
+
+  if (error instanceof Error) {
+    return { message: friendlyErrorCode('INTERNAL_ERROR'), detail: error.message }
+  }
+
+  return { message: friendlyErrorCode('INTERNAL_ERROR'), detail: null }
+}
+
 export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Errore sconosciuto'
+  return presentError(error).message
+}
+
+export function errorDetail(error: unknown): string | null {
+  return presentError(error).detail
 }
 
 export function formatDate(value: string): string {
@@ -41,9 +79,7 @@ export function formatBytes(value: number): string {
 }
 
 export function statusLabel(status: TournamentStatus): string {
-  if (status === 'SETUP') return 'In preparazione'
-  if (status === 'ACTIVE') return 'In corso'
-  return 'Concluso'
+  return tournamentStatusLabel(status)
 }
 
 export function modeLabel(mode: TournamentMode): string {
@@ -55,17 +91,7 @@ export function pairingLabel(system: PairingSystem): string {
 }
 
 export function tieBreakLabel(code: string): string {
-  const labels: Record<string, string> = {
-    'BH-C1': 'Buchholz Cut 1',
-    BH: 'Buchholz',
-    SB: 'Sonneborn-Berger',
-    GP: 'Game points',
-    DE: 'Scontro diretto',
-    WIN: 'Vittorie',
-    BWG: 'Vittorie col Nero'
-  }
-
-  return labels[code] ?? code
+  return tieBreakText(code)
 }
 
 export function splitPausedRounds(value: string): number[] {

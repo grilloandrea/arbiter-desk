@@ -2,7 +2,6 @@ import {
   Archive,
   CalendarDays,
   CheckCircle2,
-  ChevronLeft,
   FileSpreadsheet,
   Monitor,
   Printer,
@@ -15,7 +14,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { TournamentSnapshot, TournamentStatus } from '@shared/domain'
-import { errorMessage, formatDate, modeLabel, pairingLabel, statusLabel, unwrap } from '../../lib/format'
+import { errorMessage, modeLabel, pairingLabel, statusLabel, unwrap } from '../../lib/format'
 import { Badge, Button, Panel } from '../../components/ui'
 import { BackupsPanel } from './BackupsPanel'
 import { ImportPanel } from './ImportPanel'
@@ -39,10 +38,10 @@ function statusTone(status: TournamentStatus): 'neutral' | 'emerald' | 'sky' {
 const TABS: readonly { id: Tab; label: string; icon: typeof Users; teamOnly?: boolean }[] = [
   { id: 'rounds', label: 'Turni', icon: Swords },
   { id: 'standings', label: 'Classifica', icon: Trophy },
-  { id: 'players', label: 'Giocatori', icon: Users },
+  { id: 'players', label: 'Iscritti', icon: Users },
   { id: 'teams', label: 'Squadre', icon: ShieldCheck, teamOnly: true },
-  { id: 'import', label: 'Import', icon: FileSpreadsheet },
-  { id: 'backups', label: 'Backup', icon: Archive },
+  { id: 'import', label: 'Importa', icon: FileSpreadsheet },
+  { id: 'backups', label: 'Copie di sicurezza', icon: Archive },
   { id: 'settings', label: 'Impostazioni', icon: Settings2 }
 ]
 
@@ -88,7 +87,7 @@ export function Workspace({
   }
 
   const close = async (): Promise<void> => {
-    if (!window.confirm('Chiudere il torneo? I dati restano nel file .db.')) {
+    if (!window.confirm('Chiudere il torneo? I dati restano nel file.')) {
       return
     }
 
@@ -102,6 +101,16 @@ export function Workspace({
     } finally {
       setBusy(false)
     }
+  }
+
+  const counts: [string, number][] = [
+    ['Iscritti', snapshot.counts.players],
+    ['Turni', snapshot.counts.rounds],
+    ['Partite', snapshot.counts.games]
+  ]
+
+  if (tournament.mode === 'TEAM') {
+    counts.splice(1, 0, ['Squadre', snapshot.counts.teams])
   }
 
   return (
@@ -122,25 +131,21 @@ export function Workspace({
                   <Badge tone={statusTone(status)}>{statusLabel(status)}</Badge>
                   <Badge>{modeLabel(tournament.mode)}</Badge>
                   <Badge>{pairingLabel(tournament.pairingSystem)}</Badge>
-                  <span className="numeric text-[10px] text-slate-600">
-                    rev. {tournament.revision}
-                  </span>
                 </div>
                 <h1 className="mt-2 text-2xl font-semibold tracking-tight text-white">
                   {tournament.name}
                 </h1>
-                <p className="mt-1 truncate text-[11px] text-slate-600">{snapshot.filePath}</p>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
               <Button onClick={() => setProjectorOpen(true)}>
                 <Monitor size={14} />
-                Projector
+                Proiettore
               </Button>
               <Button onClick={() => setPrintOpen(true)}>
                 <Printer size={14} />
-                Stampe PDF
+                Stampe e PDF
               </Button>
               {status === 'SETUP' ? (
                 <Button
@@ -159,35 +164,31 @@ export function Workspace({
                   disabled={busy}
                 >
                   <CheckCircle2 size={14} />
-                  Concludi
+                  Concludi torneo
                 </Button>
               ) : null}
               {status === 'COMPLETED' ? (
                 <Button onClick={() => void changeStatus('ACTIVE')} disabled={busy}>
-                  Riapri
+                  Riapri torneo
                 </Button>
               ) : null}
               <Button variant="ghost" onClick={() => void close()} disabled={busy}>
                 <X size={14} />
-                Chiudi torneo
+                Chiudi
               </Button>
             </div>
           </div>
 
-          <div className="grid gap-2 px-4 py-3 sm:grid-cols-4">
-            {[
-              ['Giocatori', snapshot.counts.players],
-              ['Squadre', snapshot.counts.teams],
-              ['Turni', snapshot.counts.rounds],
-              ['Partite', snapshot.counts.games]
-            ].map(([label, value]) => (
+          <div
+            className="grid gap-2 px-4 py-3"
+            style={{ gridTemplateColumns: `repeat(${counts.length}, minmax(0, 1fr))` }}
+          >
+            {counts.map(([label, value]) => (
               <div
-                key={String(label)}
+                key={label}
                 className="flex items-center justify-between rounded-xl border border-white/5 bg-surface-950/35 px-4 py-2"
               >
-                <span className="text-[10px] uppercase tracking-[0.12em] text-slate-500">
-                  {label}
-                </span>
+                <span className="text-[11px] text-slate-500">{label}</span>
                 <span className="numeric text-sm text-slate-200">{value}</span>
               </div>
             ))}
@@ -218,10 +219,6 @@ export function Workspace({
         </Panel>
 
         <div>
-          <Button variant="ghost" className="mb-3 px-0" onClick={() => void refresh()} disabled={busy}>
-            <ChevronLeft size={14} className="rotate-90" />
-            Aggiorna dati dal database
-          </Button>
           {tab === 'rounds' ? <RoundManagerPanel /> : null}
           {tab === 'standings' ? <StandingsPanel /> : null}
           {tab === 'players' ? <PlayersPanel /> : null}
@@ -230,11 +227,6 @@ export function Workspace({
           {tab === 'backups' ? <BackupsPanel /> : null}
           {tab === 'settings' ? <SettingsPanel /> : null}
         </div>
-
-        <footer className="border-t border-white/5 pt-4 text-[11px] text-slate-600">
-          Creato {formatDate(tournament.createdAt)} · aggiornato {formatDate(tournament.updatedAt)} · file
-          locale SQLite con WAL e synchronous FULL.
-        </footer>
 
         {projectorOpen ? (
           <ProjectorModal onClose={() => setProjectorOpen(false)} />

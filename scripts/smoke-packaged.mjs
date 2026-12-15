@@ -74,6 +74,7 @@ public class ArbiterDialogFinder {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 }
 "@
@@ -113,13 +114,15 @@ if ($fgThread -ne 0 -and $dialogThread -ne 0 -and $fgThread -ne $dialogThread) {
 }
 [void][ArbiterDialogFinder]::ShowWindow($script:dialogHandle, 5)
 [void][ArbiterDialogFinder]::BringWindowToTop($script:dialogHandle)
+[ArbiterDialogFinder]::SwitchToThisWindow($script:dialogHandle, $true)
 [void][ArbiterDialogFinder]::SetForegroundWindow($script:dialogHandle)
 if ($attached) {
   [void][ArbiterDialogFinder]::AttachThreadInput($fgThread, $dialogThread, $false)
 }
-$fgDeadline = (Get-Date).AddSeconds(3)
+$fgDeadline = (Get-Date).AddSeconds(4)
 while ((Get-Date) -lt $fgDeadline -and [ArbiterDialogFinder]::GetForegroundWindow() -ne $script:dialogHandle) {
-  Start-Sleep -Milliseconds 100
+  Start-Sleep -Milliseconds 120
+  [ArbiterDialogFinder]::SwitchToThisWindow($script:dialogHandle, $true)
   [void][ArbiterDialogFinder]::SetForegroundWindow($script:dialogHandle)
 }
 if ([ArbiterDialogFinder]::GetForegroundWindow() -ne $script:dialogHandle) {

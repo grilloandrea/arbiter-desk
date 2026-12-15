@@ -47,11 +47,11 @@ single network request.
   optional auto-scroll that pauses on interaction and respects `prefers-reduced-motion`.
 - Scope-minimal refresh after each committed Admin change; full resync on open/reload.
 - Native A4 PDF exports through Electron `printToPDF` and a hidden `PRINT`-role window:
-  - Lista Iscritti (roster)
-  - Abbinamenti del Turno (pairings, all team boards)
-  - Segnapunti ritagliabili (blank cut-out score sheets)
-  - Classifica Finale (standings, quick filters preserving absolute rank)
-  - Tabellone Incrociato (landscape crosstable, individual/team, double rounds, colours/rounds)
+  - Lista iscritti (roster)
+  - Abbinamenti del turno (pairings, all team boards)
+  - Segnapunti (blank cut-out score sheets)
+  - Classifica (standings, quick filters preserving absolute rank)
+  - Tabellone incrociato (landscape crosstable, individual/team, double rounds, colours/rounds)
 - Repeated headers/footers, controlled page breaks, overflow guard (`PRINT_LAYOUT_OVERFLOW`),
   embedded local fonts, selectable text and atomic temp-file saves.
 
@@ -160,8 +160,8 @@ secrets or credentials).
    a fictional 8-player Swiss tournament with two completed rounds.
 4. Run rounds from **Turni**: generate, check warnings, publish, enter results (keyboard
    shortcuts are shown in the sidebar), complete and generate the next round.
-5. Open **Projector** and choose a display (a connected secondary screen is preferred by
-   default), view, round, theme and optional auto-scroll. Click **Stampe PDF** for native A4
+5. Open **Proiettore** and choose a display (a connected secondary screen is preferred by
+   default), view, round, theme and optional auto-scroll. Click **Stampe e PDF** for native A4
    documents.
 6. Use **Backup** to create/restore verified snapshots, export `.db`/JSON and keep a copy of the
    `.db` or JSON outside the machine if desired.

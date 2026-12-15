@@ -683,17 +683,17 @@ message. They are visible in the UI, can be acknowledged, and never block public
   chunked by columns (18) and rows (14) per sheet, repeating row labels and rotated headers.
 - Renderer waits for `document.fonts.ready` and layout frames, then reports overflow pages;
   Main refuses to export with `PRINT_LAYOUT_OVERFLOW` instead of silently clipping content.
-- Lista Iscritti: TPN, name, title/category, federation, displayed Elo (FIDE then FSI
+- Lista iscritti: TPN, name, title/category, federation, displayed Elo (FIDE then FSI
   fallback), team/club and age band. Team mode lists players grouped by team TPN/roster order.
-- Abbinamenti del Turno: table, White/Black or Home/Away and every board for team matches,
+- Abbinamenti del turno: table, White/Black or Home/Away and every board for team matches,
   including all entries of the selected round (DRAFT included if explicitly printed).
-- Segnapunti ritagliabili: dashed cut-out cards with tournament, round, table, participants,
-  signatures and blank result boxes/circles; stored results are not included in the model or
+- Segnapunti: dashed cut-out cards with tournament, round, table, participants,
+  signatures and blank result boxes; stored results are not included in the model or
   prefilled.
-- Classifica Finale: official position (ex aequo marker) and primary score, GP,
+- Classifica: official position (ex aequo marker) and primary score, GP,
   V/P/S and all configured tie-break columns; filtered output shows absolute position plus
   filter position and states that the official ranking is unchanged.
-- Tabellone Incrociato: results from the row participant's point of view, round number and
+- Tabellone incrociato: results from the row participant's point of view, round number and
   colour label (W/B for individual, HOME/AWAY for teams) on every available encounter; double
   rounds show both encounters; team cells also show match points and board points; pending
   encounters show `–`.

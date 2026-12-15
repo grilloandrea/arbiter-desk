@@ -352,17 +352,6 @@ tr {
   page-break-inside: avoid;
 }
 
-.score-card::after {
-  content: 'taglia';
-  position: absolute;
-  top: 0.6mm;
-  right: 1.4mm;
-  font-size: 5.6pt;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #64748b;
-}
-
 .score-grid.team .score-card {
   min-height: 0;
 }

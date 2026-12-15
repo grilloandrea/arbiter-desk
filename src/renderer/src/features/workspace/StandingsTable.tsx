@@ -1,5 +1,6 @@
 import type { RoundStandingsView } from '@shared/domain'
 import { tieBreakLabel } from '../../lib/format'
+import { standingsWarningMessage } from '../../lib/labels'
 import { Badge, EmptyState, Panel } from '../../components/ui'
 
 function formatValue(value: number | null, scale: 1 | 2 | 4): string {
@@ -28,22 +29,21 @@ export function StandingsTable({
     return (
       <EmptyState
         title="Nessuna classifica"
-        body="Pubblica un turno e inserisci i risultati per generare la classifica con il motore puro."
+        body="Pubblica un turno e inserisci i risultati per vedere la classifica."
       />
     )
   }
 
-  const codes = standings.rows[0]?.tieBreaks.map((tieBreak) => tieBreak.code) ?? []
+  const team = standings.rows[0]?.matchPointsX2 !== null && standings.rows[0]?.matchPointsX2 !== undefined
+  const codes =
+    standings.rows[0]?.tieBreaks
+      .map((tieBreak) => tieBreak.code)
+      .filter((code) => team || code !== 'GP') ?? []
 
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Badge tone="sky">
-          Fino al turno {standings.throughRound ?? '—'}
-        </Badge>
-        <span className="text-[10px] uppercase tracking-[0.12em] text-slate-600">
-          SIMPLIFIED_C07_V1 · valori esatti
-        </span>
+        <Badge tone="sky">Aggiornata al turno {standings.throughRound ?? '—'}</Badge>
       </div>
 
       <div className={`overflow-auto rounded-xl border border-white/5 ${compact ? 'max-h-[38vh]' : 'max-h-[62vh]'}`}>
@@ -51,10 +51,10 @@ export function StandingsTable({
           <thead className="sticky top-0 z-10 bg-surface-900/95 text-[10px] uppercase tracking-[0.12em] text-slate-500">
             <tr>
               <th className="px-3 py-2.5">Pos</th>
-              <th className="px-3 py-2.5">Partecipante</th>
-              <th className="px-3 py-2.5 text-right">Punti</th>
-              <th className="px-3 py-2.5 text-right">GP</th>
-              <th className="px-3 py-2.5 text-right">V / P / S</th>
+              <th className="px-3 py-2.5">{team ? 'Squadra' : 'Giocatore'}</th>
+              <th className="px-3 py-2.5 text-right">{team ? 'Punti incontro' : 'Punti'}</th>
+              {team ? <th className="px-3 py-2.5 text-right">Punti scacchiere</th> : null}
+              <th className="whitespace-nowrap px-3 py-2.5 text-right">V / P / S</th>
               {codes.map((code) => (
                 <th key={code} className="px-3 py-2.5 text-right">
                   {tieBreakLabel(code)}
@@ -73,28 +73,32 @@ export function StandingsTable({
                   {row.exAequo ? <span className="ml-1 text-[9px] text-amber-300">=</span> : null}
                 </td>
                 <td className="px-3 py-2 text-xs text-slate-100">
-                  <span className="numeric mr-2 text-[10px] text-slate-600">{row.tpn}</span>
+                  <span className="numeric mr-2 text-[10px] text-slate-500">{row.tpn}</span>
                   {row.displayName}
                 </td>
                 <td className="numeric px-3 py-2 text-right text-xs font-medium text-emerald-200">
                   {formatValue(row.scoreX2, 2)}
                 </td>
-                <td className="numeric px-3 py-2 text-right text-xs text-slate-400">
-                  {formatValue(row.gamePointsX2, 2)}
-                </td>
-                <td className="numeric px-3 py-2 text-right text-[11px] text-slate-400">
+                {team ? (
+                  <td className="numeric px-3 py-2 text-right text-xs text-slate-300">
+                    {formatValue(row.gamePointsX2, 2)}
+                  </td>
+                ) : null}
+                <td className="numeric whitespace-nowrap px-3 py-2 text-right text-[11px] text-slate-400">
                   {row.wins} / {row.draws} / {row.losses}
                 </td>
-                {row.tieBreaks.map((tieBreak) => (
-                  <td
-                    key={tieBreak.code}
-                    className="numeric px-3 py-2 text-right text-[11px] text-slate-400"
-                  >
-                    {tieBreak.applicable
-                      ? formatValue(tieBreak.value, tieBreak.scale)
-                      : '—'}
-                  </td>
-                ))}
+                {row.tieBreaks
+                  .filter((tieBreak) => team || tieBreak.code !== 'GP')
+                  .map((tieBreak) => (
+                    <td
+                      key={tieBreak.code}
+                      className="numeric px-3 py-2 text-right text-[11px] text-slate-400"
+                    >
+                      {tieBreak.applicable
+                        ? formatValue(tieBreak.value, tieBreak.scale)
+                        : '—'}
+                    </td>
+                  ))}
               </tr>
             ))}
           </tbody>
@@ -108,7 +112,7 @@ export function StandingsTable({
               key={`${warning.code}-${warning.message}`}
               className="rounded-lg border border-amber-400/20 bg-amber-400/10 px-2.5 py-1 text-[10px] leading-4 text-amber-200"
             >
-              {warning.message}
+              {standingsWarningMessage(warning.code, warning.message)}
             </span>
           ))}
         </div>
@@ -125,10 +129,6 @@ export function StandingsPanelBody({
   return (
     <Panel className="p-5">
       <h2 className="text-base font-semibold tracking-tight text-white">Classifica</h2>
-      <p className="mt-1 text-xs leading-5 text-slate-500">
-        Ricalcolata da zero dai risultati sorgente fino all’ultimo turno pubblicato o
-        completato. Buchholz, SB ed EMGSB restano valori interi esatti.
-      </p>
       <div className="mt-4">
         <StandingsTable standings={standings} />
       </div>

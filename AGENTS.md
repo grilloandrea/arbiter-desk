@@ -627,12 +627,12 @@ point; WIN and BWG are plain counts. No floating-point value is accumulated.
   Under/Over. Filters never change official ranking: filtered standings keep absolute
   rank/position/tie-breaks plus a sequential filter position. Team standings only allow
   `ALL`/`ELO_BAND`; roster filters always apply to players.
-- Pure `src/core/print` builders create immutable A4 models: Lista Iscritti (TPN, name,
-  title/category, federation, Elo fallback, team/club, age band), Abbinamenti del Turno
-  (table, White/Black or Casa/Ospite, all boards), Segnapunti ritagliabili (dashed cut-out
-  cards, tournament/round/table/participants, signatures, result boxes/circles; no stored
-  result is included), Classifica Finale (position, primary score, GP, V/P/S and configured
-  tie-break columns; filtered absolute positions) and Tabellone Incrociato (individual/team,
+- Pure `src/core/print` builders create immutable A4 models: Lista iscritti (TPN, name,
+  title/category, federation, Elo fallback, team/club, age band), Abbinamenti del turno
+  (table, White/Black or Casa/Ospite, all boards), Segnapunti (dashed cut-out cards with
+  tournament/round/table/participants, signatures, result boxes; no stored result is
+  included), Classifica (position, primary score, GP, V/P/S and configured tie-break columns;
+  filtered absolute positions) and Tabellone incrociato (individual/team,
   double rounds, colour/round on every encounter, team match + board points, landscape,
   column/row pagination).
 - Pagination is computed in pure code and every printed page repeats the header/footer:
@@ -916,6 +916,48 @@ Only mark a step complete after its verification commands pass.
   physical second-monitor fullscreen placement, and human visual inspection of printed PDFs.
   `.github/workflows/ci.yml` was added and local commands verified; its first GitHub-hosted run
   happens after push.
+
+### UX polish log (post-Step 7)
+
+- Scope: presentation only. No changes to `src/core`, SQLite schema/migrations, IPC channels,
+  preloads, Main services or domain behaviour; `src/shared/print.ts` only received new label
+  strings.
+- Added `src/renderer/src/lib/labels.ts` (statuses, BYEs, results, backup reasons, duplicate
+  strategies, initial ranking, tie-breaks, warning/error/import wording), `components/feedback.tsx`
+  (error alert with technical details, technical rows) and `components/TechnicalInfoModal.tsx`.
+- Removed from normal screens: ruleset identifiers, revision numbers, input hashes, engine
+  versions, database paths, WAL/`synchronous FULL`/`quick_check` wording, English enums, UUID
+  fallbacks, landing-page hero copy, decorative badges and repeated didactic paragraphs.
+- Round manager: engine/hash/raw warnings moved to **Info turno**; availability side panel replaced
+  by the existing modal; primary action depends on round state; regeneration is secondary;
+  forfait control is labelled; confirmations and empty states rewritten in Italian.
+- Projector: revision and footer noise removed; empty states refer to the main window; compact
+  tie-break headers; filtered rows read "N° nel gruppo" while keeping absolute position.
+- PDF: `meta.engineNote` is never rendered; footer is `ArbiterDesk · Stampato il …` plus page
+  numbers; titles/legends simplified, duplicate BYE/status labels removed and the repeated
+  "taglia" mark dropped.
+- Verification (actual results):
+  - `npm run typecheck` — passed.
+  - `npm test` — 31 files, 232 tests passed (new `tests/unit/uiLabels.test.ts`).
+  - `npm run build` — passed.
+  - `npm run smoke:main` — passed (pragmas and round trip).
+  - `npm run smoke:rounds` — 18 tests passed.
+  - `npm run smoke:step6` — passed, including projector sync, virtualisation and PDF exports.
+  - `npm run dist` — passed; `release/ArbiterDesk-Setup-0.1.0-x64.exe` 140,348,131 bytes,
+    `release/ArbiterDesk-Portable-0.1.0-x64.exe` 126,382,128 bytes (unsigned, not committed).
+  - `npm run smoke:packaged` — passed; PDFs: roster 49,104 B, pairings 34,764 B, scoresheets
+    75,955 B, standings 54,786 B, crosstable 66,355 B, team pairings 51,942 B.
+  - The native Save/Open dialog automation now calls `SwitchToThisWindow` before
+    `SetForegroundWindow`, because the test desktop no longer granted foreground activation
+    consistently; no security, data or offline assertion was relaxed.
+- Screenshots `docs/screenshots/admin-rounds.png` and `docs/screenshots/projector-pairings.png`
+  were recaptured from the packaged app after importing `examples/demo-tournament.json`.
+- CDP text audit of the packaged Admin and Projector found none of: `CUSTOM_WEIGHTED_SWISS_V1`,
+  `SIMPLIFIED_C07_V1`, `rev.`, `input_hash`, UUIDs, `PENDING`, `PAIRING_BYE`, `REQUESTED_BYE`,
+  `SCHEDULED_BYE`, `stale`, `worker`, `commit`, `userData`, `quick_check`, `synchronous FULL`,
+  `prefers-reduced-motion`, `A4 portrait`, `A4 landscape`.
+- Manual checks still recommended: NSIS install/uninstall click-through, portable desktop launch,
+  physical second-monitor fullscreen placement and human inspection of printed PDFs.
 
 ## 12. Build workflow (every step 2-7)
 

@@ -240,6 +240,13 @@ path is used.
   `arbiterdesk-tournament` schema v1 with `CUSTOM_WEIGHTED_SWISS_V1`/`SIMPLIFIED_C07_V1`,
   imports atomically into a temporary `.db`, and yields 8 players, 2 completed rounds and no
   pending games.
+- `tests/unit/uiLabels.test.ts`: covers the renderer presentation vocabulary (tournament/round
+  status, BYEs, backup reasons, duplicate strategies, tie-break names), Italian round/standings
+  warnings without codes or UUIDs, translated import row errors, and `UiError`
+  message/detail separation. No Electron import is required.
+- `npm run smoke:step6` also captures the rendered Admin and Projector text via CDP and checks
+  that ruleset identifiers, revision/hash values, raw BYE/PENDING enums, worker/commit/
+  userData/WAL wording and A4 orientation jargon never appear outside the technical info modal.
 - `npm run smoke:packaged` (requires `npm run dist` or `electron-builder --dir`):
   - launches `release/win-unpacked/ArbiterDesk.exe` with `--remote-debugging-port`,
     `--user-data-dir` under the OS temp directory, `--host-resolver-rules=MAP * ~NOTFOUND`,
@@ -355,9 +362,9 @@ Step 7 (release) — implemented:
 - native module (explicit `nativeBinding`) and pairing worker resolve to and load from
   `app.asar.unpacked`; health diagnostics report the exact paths;
 - database, backups and preferences persist in user-writable temp locations after restart;
-- native Save/Open dialogs (driven by Win32 activation + clipboard/SendKeys), all five
-  individual PDFs + team PDF, JSON export, backup/restore, historical result reopening and
-  projector window work in the packaged build.
+- native Save/Open dialogs (driven by Win32 `SwitchToThisWindow`/`AttachThreadInput` activation
+  plus clipboard/SendKeys), all five individual PDFs + team PDF, JSON export, backup/restore,
+  historical result reopening and projector window work in the packaged build.
 
 Manual desktop checks still recommended: click through the NSIS installer wizard/uninstaller
 and launch the portable one-file executable once; verify physical second-monitor fullscreen

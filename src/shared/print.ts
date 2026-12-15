@@ -257,11 +257,11 @@ export type PrintDocument =
   | PrintCrosstableDocument
 
 export const PRINT_DOCUMENT_LABELS: Readonly<Record<PrintDocumentKind, string>> = {
-  ROSTER: 'Lista Iscritti',
-  PAIRINGS: 'Abbinamenti del Turno',
-  SCORESHEETS: 'Segnapunti ritagliabili',
-  STANDINGS: 'Classifica Finale',
-  CROSSTABLE: 'Tabellone Incrociato'
+  ROSTER: 'Lista iscritti',
+  PAIRINGS: 'Abbinamenti del turno',
+  SCORESHEETS: 'Segnapunti',
+  STANDINGS: 'Classifica',
+  CROSSTABLE: 'Tabellone incrociato'
 }
 
 export const QUICK_UNDER_LIMITS: readonly number[] = [8, 10, 12, 14, 16, 18, 20]

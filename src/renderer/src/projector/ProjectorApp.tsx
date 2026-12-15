@@ -8,7 +8,7 @@ import {
   useRef,
   useState
 } from 'react'
-import type { GameResult, RoundMatchView, RoundStatus } from '@shared/domain'
+import type { GameResult, RoundMatchView } from '@shared/domain'
 import type {
   ProjectorScope,
   ProjectorSnapshot,
@@ -19,6 +19,7 @@ import {
   projectorScopesForEvent
 } from '@shared/projector'
 import { errorMessage } from '../lib/format'
+import { byeTypeLabel, roundStatusLabel, tieBreakShortLabel } from '../lib/labels'
 
 interface ReloadJob {
   full: boolean
@@ -69,24 +70,7 @@ function resultLabel(result: GameResult | null): string {
 }
 
 function byeLabel(match: RoundMatchView): string {
-  switch (match.byeType) {
-    case 'PAIRING_BYE':
-      return 'Bye di abbinamento'
-    case 'REQUESTED_BYE':
-      return 'Bye richiesto'
-    case 'SCHEDULED_BYE':
-      return 'Bye programmato'
-    case 'FORFEIT':
-      return 'Forfait'
-    default:
-      return 'Bye'
-  }
-}
-
-function roundStatusLabel(status: RoundStatus): string {
-  if (status === 'DRAFT') return 'Bozza'
-  if (status === 'PUBLISHED') return 'Pubblicato'
-  return 'Completato'
+  return byeTypeLabel(match.byeType) || 'Riposo'
 }
 
 function modeLabel(mode: 'INDIVIDUAL' | 'TEAM'): string {
@@ -272,7 +256,6 @@ function VirtualList<T>({
 export function ProjectorApp(): JSX.Element {
   const [snapshot, setSnapshot] = useState<ProjectorSnapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [syncing, setSyncing] = useState(false)
   const snapshotRef = useRef<ProjectorSnapshot | null>(null)
   const queueRef = useRef<ReloadJob | null>(null)
   const runningRef = useRef(false)
@@ -297,7 +280,6 @@ export function ProjectorApp(): JSX.Element {
       while (queueRef.current !== null) {
         const job = queueRef.current
         queueRef.current = null
-        setSyncing(true)
 
         try {
           const response = await window.arbiterProjector.getSnapshot(
@@ -345,8 +327,6 @@ export function ProjectorApp(): JSX.Element {
           setError(null)
         } catch (loadError) {
           setError(errorMessage(loadError))
-        } finally {
-          setSyncing(false)
         }
       }
     } finally {
@@ -667,7 +647,7 @@ export function ProjectorApp(): JSX.Element {
         <span>{row.displayName}</span>
         {row.filterPosition !== null ? (
           <span className="standings-filter-tag numeric">
-            #{row.filterPosition} filtro
+            {row.filterPosition}° nel gruppo
           </span>
         ) : null}
       </span>
@@ -691,20 +671,19 @@ export function ProjectorApp(): JSX.Element {
       {snapshot === null && error !== null ? (
         <div className="projector-empty">
           <div className="projector-empty-inner">
-            <span className="brand">ArbiterDesk Projector</span>
-            <h1>Connessione al torneo…</h1>
-            <p>In attesa dello snapshot locale dalla finestra principale.</p>
+            <span className="brand">ArbiterDesk · Proiettore</span>
+            <h1>Caricamento…</h1>
+            <p>In attesa dei dati del torneo.</p>
           </div>
         </div>
       ) : snapshot !== null && (snapshot.tournamentId === null || tournament === null) ? (
         <div className="projector-empty">
           <div className="projector-empty-inner">
-            <span className="brand">ArbiterDesk Projector</span>
+            <span className="brand">ArbiterDesk · Proiettore</span>
             <h1>Nessun torneo aperto</h1>
             <p>
-              Apri un torneo nella finestra Admin e seleziona la vista da
-              proiettare. Il projector si aggiorna automaticamente dopo ogni
-              commit.
+              Apri un torneo nella finestra principale e scegli i contenuti da
+              mostrare.
             </p>
           </div>
         </div>
@@ -720,7 +699,6 @@ export function ProjectorApp(): JSX.Element {
                 <span className="projector-chip">
                   {pairingLabel(tournament.pairingSystem)}
                 </span>
-                <span>rev. {snapshot.revision}</span>
               </div>
             </div>
             <div className="projector-header-right">
@@ -755,8 +733,7 @@ export function ProjectorApp(): JSX.Element {
                   <div className="projector-empty-inner">
                     <h1>Nessun abbinamento</h1>
                     <p>
-                      Genera un turno dalla finestra Admin per mostrarlo sul
-                      projector.
+                      Genera un turno per mostrare gli abbinamenti.
                     </p>
                   </div>
                 </div>
@@ -790,7 +767,7 @@ export function ProjectorApp(): JSX.Element {
                   <span>Partecipante</span>
                   <span>Punti</span>
                   {tieBreaks.map((code) => (
-                    <span key={code}>{code}</span>
+                    <span key={code}>{tieBreakShortLabel(code)}</span>
                   ))}
                 </div>
                 <VirtualList
@@ -807,33 +784,11 @@ export function ProjectorApp(): JSX.Element {
               </>
             )}
           </main>
-
-          <footer className="projector-footer">
-            <span>
-              ArbiterDesk · visualizzazione sola lettura · dati locali
-            </span>
-            <span className="projector-footer-right">
-              {state.autoScroll && reducedMotion ? (
-                <span>Scorrimento automatico disattivato (prefers-reduced-motion)</span>
-              ) : state.autoScroll ? (
-                <span>Scorrimento automatico · {state.autoScrollSpeed} px/s</span>
-              ) : null}
-              {syncing ? <span>Sincronizzazione…</span> : null}
-              {error !== null && snapshot !== null ? (
-                <span>Riconnessione…</span>
-              ) : null}
-              {!isPairings && standings !== null && state.filter.kind !== 'ALL' ? (
-                <span>
-                  {standings.rows.length} di {standings.totalParticipants}
-                </span>
-              ) : null}
-            </span>
-          </footer>
         </>
       ) : (
         <div className="projector-empty">
           <div className="projector-empty-inner">
-            <span className="brand">ArbiterDesk Projector</span>
+            <span className="brand">ArbiterDesk · Proiettore</span>
             <h1>Caricamento…</h1>
           </div>
         </div>

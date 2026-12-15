@@ -26,10 +26,15 @@ import type {
   RoundManagerState,
   RoundMatchView,
   RoundOverview,
-  RoundParticipantView,
   RoundWarningView
 } from '@shared/domain'
-import { errorMessage, unwrap } from '../../lib/format'
+import { errorMessage, formatDate, unwrap } from '../../lib/format'
+import {
+  byeTypeLabel,
+  cacheWarningMessage,
+  roundStatusLabel,
+  roundWarningMessage
+} from '../../lib/labels'
 import {
   Badge,
   Button,
@@ -42,6 +47,7 @@ import {
   SectionTitle,
   Select
 } from '../../components/ui'
+import { ErrorAlert, TechnicalDetails, TechnicalRow } from '../../components/feedback'
 import { useWorkspace } from './workspaceContext'
 import { StandingsTable } from './StandingsTable'
 
@@ -74,32 +80,7 @@ function statusTone(status: RoundOverview['status']): 'neutral' | 'emerald' | 's
 }
 
 function roundLabel(status: RoundOverview['status']): string {
-  if (status === 'PUBLISHED') return 'Pubblicato'
-  if (status === 'COMPLETED') return 'Completato'
-  return 'Bozza'
-}
-
-function resultLabel(result: GameResult | null): string {
-  switch (result) {
-    case '1-0':
-      return '1–0'
-    case '0-1':
-      return '0–1'
-    case '1/2-1/2':
-      return '½–½'
-    case '1F-0F':
-      return '1F–0F'
-    case '0F-1F':
-      return '0F–1F'
-    case '0F-0F':
-      return '0F–0F'
-    case 'PENDING':
-      return '—'
-    case 'BYE':
-      return 'BYE'
-    default:
-      return '—'
-  }
+  return roundStatusLabel(status)
 }
 
 function pointsLabel(valueX2: number): string {
@@ -147,10 +128,12 @@ function playerName(
 function WarningList({
   warnings,
   onAcknowledge,
+  resolveName,
   busy
 }: {
   warnings: readonly RoundWarningView[]
   onAcknowledge: (warningId: string) => void
+  resolveName: (entityIds: readonly string[]) => string | null
   busy: boolean
 }): JSX.Element | null {
   if (warnings.length === 0) {
@@ -171,10 +154,10 @@ function WarningList({
           <div className="flex items-start gap-2">
             <AlertTriangle size={14} className="mt-0.5 shrink-0" />
             <div>
-              <span className="numeric mr-2 text-[10px] uppercase tracking-[0.1em] text-amber-300/80">
-                {warning.code}
-              </span>
-              {warning.message}
+              {roundWarningMessage(warning.code, {
+                tableNumber: warning.tableNumber,
+                name: resolveName(warning.entityIds)
+              })}
               {warning.tableNumber === null ? null : (
                 <span className="ml-2 text-[10px] text-amber-200/70">
                   tavolo {warning.tableNumber}
@@ -227,7 +210,7 @@ function ResultControl({
       }`}
     >
       {result === null ? (
-        <span className="numeric px-2 text-xs text-slate-600">BYE</span>
+        <span className="numeric px-2 text-xs text-slate-500">Riposo</span>
       ) : (
         <>
           <button
@@ -239,7 +222,7 @@ function ResultControl({
                 ? 'border-emerald-400/40 bg-emerald-400/20 text-emerald-100'
                 : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-slate-100'
             }`}
-            title="1 = 1-0"
+            title="1 = 1–0"
           >
             1–0
           </button>
@@ -252,7 +235,7 @@ function ResultControl({
                 ? 'border-emerald-400/40 bg-emerald-400/20 text-emerald-100'
                 : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-slate-100'
             }`}
-            title="2 oppure = = 1/2-1/2"
+            title="2 oppure = = ½–½"
           >
             ½–½
           </button>
@@ -265,7 +248,7 @@ function ResultControl({
                 ? 'border-emerald-400/40 bg-emerald-400/20 text-emerald-100'
                 : 'border-white/10 bg-white/[0.03] text-slate-400 hover:text-slate-100'
             }`}
-            title="0 = 0-1"
+            title="0 = 0–1"
           >
             0–1
           </button>
@@ -273,14 +256,14 @@ function ResultControl({
             type="button"
             onClick={onForfeit}
             disabled={disabled}
-            className={`rounded-md border px-2 py-1 text-[10px] uppercase tracking-[0.1em] transition ${
+            className={`rounded-md border px-2 py-1 text-[10px] transition ${
               result === '1F-0F' || result === '0F-1F' || result === '0F-0F'
                 ? 'border-amber-400/50 bg-amber-400/20 text-amber-100'
                 : 'border-amber-400/20 bg-amber-400/10 text-amber-200 hover:bg-amber-400/15'
             }`}
-            title="F = selettore forfait"
+            title="Forfait (F)"
           >
-            F
+            Forfait
           </button>
           {result !== 'PENDING' && !disabled && !vacancy ? (
             <button
@@ -303,7 +286,8 @@ export function RoundManagerPanel(): JSX.Element {
   const [state, setState] = useState<RoundManagerState | null>(null)
   const [selectedRound, setSelectedRound] = useState<number | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
+  const [infoOpen, setInfoOpen] = useState(false)
   const [draggedTable, setDraggedTable] = useState<number | null>(null)
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [forfeitItem, setForfeitItem] = useState<FocusItem | null>(null)
@@ -359,7 +343,7 @@ export function RoundManagerPanel(): JSX.Element {
       return true
     } catch (actionError) {
       const message = errorMessage(actionError)
-      setError(message)
+      setError(actionError)
       notify(message, 'error')
 
       try {
@@ -381,6 +365,26 @@ export function RoundManagerPanel(): JSX.Element {
   const mode = tournament.mode
   const boards = tournament.boardsPerTeam
   const players = snapshot.players
+
+  const resolveParticipantName = (entityIds: readonly string[]): string | null => {
+    const entityId = entityIds[0]
+
+    if (entityId === undefined) {
+      return null
+    }
+
+    const match = detail?.matches.find(
+      (entry) =>
+        entry.whiteEntityId === entityId || entry.blackEntityId === entityId
+    )
+
+    if (match !== undefined) {
+      return match.whiteEntityId === entityId ? match.whiteName : match.blackName
+    }
+
+    const player = players.find((entry) => entry.id === entityId)
+    return player === undefined ? null : `${player.lastName} ${player.firstName}`
+  }
 
   const focusItems = useMemo<FocusItem[]>(() => {
     if (
@@ -574,7 +578,7 @@ export function RoundManagerPanel(): JSX.Element {
     if (existing !== undefined && existing.status !== 'DRAFT') {
       if (
         !window.confirm(
-          `Rigenerare il turno ${roundNumber} elimina i risultati registrati e richiede uno snapshot. Continuare?`
+          `Rigenerare il turno ${roundNumber}? I risultati inseriti saranno eliminati. Verrà prima creata una copia di sicurezza.`
         )
       ) {
         return
@@ -587,7 +591,7 @@ export function RoundManagerPanel(): JSX.Element {
     if (confirmPendingPrevious) {
       if (
         !window.confirm(
-          `Il turno ${roundNumber - 1} non è COMPLETATO. Generare comunque il turno ${roundNumber} con risultati incompleti?`
+          `Il turno ${roundNumber - 1} non è ancora concluso. Generare comunque il turno ${roundNumber} con risultati incompleti?`
         )
       ) {
         return
@@ -676,15 +680,14 @@ export function RoundManagerPanel(): JSX.Element {
   const targetRound = detail?.roundNumber ?? suggested
 
   return (
-    <div className="grid gap-5 xl:grid-cols-[250px_minmax(0,1fr)_340px]">
+    <div className="grid gap-5 xl:grid-cols-[250px_minmax(0,1fr)]">
       <Panel className="p-4">
-        <SectionTitle title="Turni" description="Bozza, pubblicazione, risultati e riapertura." />
+        <SectionTitle title="Turni" />
 
         <div className="mt-4 grid gap-1.5">
           {state.rounds.length === 0 ? (
             <p className="rounded-xl border border-dashed border-white/10 px-3 py-4 text-[11px] leading-5 text-slate-500">
-              Nessun turno generato. Il primo turno crea lo snapshot verificato e la bozza
-              modificabile.
+              Nessun turno generato. Il primo turno crea una bozza modificabile.
             </p>
           ) : (
             state.rounds.map((round) => (
@@ -703,11 +706,11 @@ export function RoundManagerPanel(): JSX.Element {
                     {round.roundNumber}
                   </span>
                   <Badge tone={statusTone(round.status)}>{roundLabel(round.status)}</Badge>
-                  {round.stale ? <Badge tone="amber">stale</Badge> : null}
+                  {round.stale ? <Badge tone="amber">Da verificare</Badge> : null}
                 </span>
-                <span className="numeric text-[10px] text-slate-600">
-                  {round.matchCount} tav.
-                  {round.pendingCount > 0 ? ` · ${round.pendingCount} pend.` : ''}
+                <span className="numeric text-[10px] text-slate-500">
+                  {round.matchCount} tavoli
+                  {round.pendingCount > 0 ? ` · ${round.pendingCount} da giocare` : ''}
                 </span>
               </button>
             ))
@@ -731,16 +734,19 @@ export function RoundManagerPanel(): JSX.Element {
 
         <div className="mt-4 grid gap-2">
           <Button
-            variant="primary"
+            variant={detail === null ? 'primary' : 'secondary'}
             onClick={() => void generate()}
             disabled={busy !== null || tournament.status !== 'ACTIVE'}
+            title={
+              detail === null
+                ? undefined
+                : 'Rigenera il turno: i risultati inseriti saranno eliminati'
+            }
           >
             <CalendarRange size={14} />
             {detail === null
               ? `Genera turno ${suggested}`
-              : detail.status === 'DRAFT'
-                ? `Rigenera bozza ${detail.roundNumber}`
-                : `Rigenera turno ${detail.roundNumber}`}
+              : `Rigenera turno ${detail.roundNumber}`}
           </Button>
           <Button
             variant="ghost"
@@ -748,21 +754,21 @@ export function RoundManagerPanel(): JSX.Element {
             disabled={busy !== null}
           >
             <Hand size={14} />
-            Disponibilità
+            Disponibilità e ritiri
           </Button>
         </div>
 
-        <div className="mt-4 rounded-xl border border-white/5 bg-surface-950/40 px-3 py-3 text-[10px] leading-4 text-slate-500">
-          <p className="font-medium uppercase tracking-[0.12em] text-slate-400">
-            Scorciatoie
-          </p>
+        <details className="mt-4 rounded-xl border border-white/5 bg-surface-950/40 px-3 py-2 text-[11px] leading-5 text-slate-400">
+          <summary className="cursor-pointer select-none font-medium text-slate-300">
+            Scorciatoie da tastiera
+          </summary>
           <p className="mt-1">1 = 1–0 · 2 o = = ½–½ · 0 = 0–1</p>
-          <p>F = selettore forfait · frecce = riga successiva</p>
-        </div>
+          <p>F = forfait · frecce = riga successiva</p>
+        </details>
 
         {tournament.status !== 'ACTIVE' ? (
           <p className="mt-3 rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] leading-4 text-amber-200">
-            Attiva il torneo dalla testata per generare turni e inserire risultati.
+            Attiva il torneo per generare i turni e inserire i risultati.
           </p>
         ) : null}
       </Panel>
@@ -775,21 +781,15 @@ export function RoundManagerPanel(): JSX.Element {
                 ? `Turno ${suggested}`
                 : `Turno ${detail.roundNumber} · ${roundLabel(detail.status)}`
             }
-            description={
-              detail === null
-                ? 'Il turno non esiste ancora. La generazione richiede uno snapshot verificato e il turno precedente completato.'
-                : detail.status === 'DRAFT'
-                  ? 'Bozza modificabile: scambia i tavoli, inverti i colori, controlla gli avvisi e pubblica.'
-                  : detail.status === 'PUBLISHED'
-                    ? 'Turno pubblicato: inserisci i risultati con la tastiera o i pulsanti. Il focus avanza da solo.'
-                    : 'Turno completato: riapri per correggere un risultato; la correzione crea uno snapshot.'
-            }
             action={
               detail === null ? null : (
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge tone={statusTone(detail.status)}>{roundLabel(detail.status)}</Badge>
                   {busy === null ? null : <Badge tone="sky">Salvataggio…</Badge>}
-                  {detail.stale ? <Badge tone="amber">abbinamento potenzialmente obsoleto</Badge> : null}
+                  {detail.stale ? <Badge tone="amber">Da verificare</Badge> : null}
+                  <Button variant="ghost" onClick={() => setInfoOpen(true)}>
+                    Info turno
+                  </Button>
                   {detail.status === 'DRAFT' ? (
                     <Button
                       variant="primary"
@@ -801,7 +801,7 @@ export function RoundManagerPanel(): JSX.Element {
                       disabled={busy !== null || state.tournamentStatus !== 'ACTIVE'}
                     >
                       <CheckCircle2 size={14} />
-                      Pubblica
+                      Pubblica abbinamenti
                     </Button>
                   ) : null}
                   {detail.status === 'PUBLISHED' ? (
@@ -815,7 +815,7 @@ export function RoundManagerPanel(): JSX.Element {
                       disabled={busy !== null}
                     >
                       <Flag size={14} />
-                      Completa
+                      Concludi turno
                     </Button>
                   ) : null}
                   {detail.status === 'COMPLETED' ? (
@@ -823,7 +823,7 @@ export function RoundManagerPanel(): JSX.Element {
                       onClick={() => {
                         if (
                           window.confirm(
-                            'Riaprire il turno completato? Verrà creato uno snapshot e le classifiche saranno ricalcolate.'
+                            'Riaprire il turno? Le classifiche saranno ricalcolate.'
                           )
                         ) {
                           void run('reopen', () =>
@@ -834,7 +834,7 @@ export function RoundManagerPanel(): JSX.Element {
                       disabled={busy !== null}
                     >
                       <RefreshCw size={14} />
-                      Riapri
+                      Riapri turno
                     </Button>
                   ) : null}
                 </div>
@@ -842,23 +842,14 @@ export function RoundManagerPanel(): JSX.Element {
             }
           />
 
-          {error === null ? null : (
-            <p
-              role="alert"
-              className="mt-4 rounded-xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-xs leading-5 text-rose-200"
-            >
-              {error}
-            </p>
-          )}
+          <ErrorAlert error={error} className="mt-4" />
 
           {state.cacheWarnings.length === 0 ? null : (
             <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-[11px] leading-5 text-amber-100">
-              <p className="font-medium uppercase tracking-[0.12em] text-amber-300">
-                Verifica cache punteggi
-              </p>
+              <p className="font-medium text-amber-300">Verifica dei punteggi</p>
               <ul className="mt-1 list-disc pl-5">
                 {state.cacheWarnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
+                  <li key={warning}>{cacheWarningMessage(warning)}</li>
                 ))}
               </ul>
             </div>
@@ -869,26 +860,22 @@ export function RoundManagerPanel(): JSX.Element {
               <EmptyState
                 icon={<Swords size={28} />}
                 title="Turno non generato"
-                body="La generazione usa il motore puro in un worker, salva una bozza e registra i warning arbitrali. Nessun risultato viene inventato."
+                body="Genera il turno per creare gli abbinamenti."
               />
             </div>
           ) : (
             <>
-              <div className="mt-4 grid gap-2 sm:grid-cols-4">
+              <div className="mt-4 flex flex-wrap gap-2">
                 {[
                   ['Tavoli', detail.matches.length],
-                  ['Pendenti', detail.pendingCount],
-                  ['Motore', detail.engineVersion ?? '—'],
-                  ['Hash', detail.inputHash?.slice(0, 10) ?? '—']
+                  ['Da giocare', detail.pendingCount]
                 ].map(([label, value]) => (
                   <div
                     key={String(label)}
-                    className="flex items-center justify-between rounded-xl border border-white/5 bg-surface-950/35 px-3 py-2"
+                    className="flex min-w-[9rem] items-center justify-between gap-4 rounded-xl border border-white/5 bg-surface-950/35 px-3 py-2"
                   >
-                    <span className="text-[10px] uppercase tracking-[0.12em] text-slate-500">
-                      {label}
-                    </span>
-                    <span className="numeric text-xs text-slate-300">{value}</span>
+                    <span className="text-[11px] text-slate-500">{label}</span>
+                    <span className="numeric text-sm text-slate-200">{value}</span>
                   </div>
                 ))}
               </div>
@@ -897,6 +884,7 @@ export function RoundManagerPanel(): JSX.Element {
                 <WarningList
                   warnings={detail.warnings}
                   busy={busy !== null}
+                  resolveName={resolveParticipantName}
                   onAcknowledge={(warningId) =>
                     void run(`ack:${warningId}`, () =>
                       window.arbiterDesk.rounds.acknowledgeWarning({
@@ -972,40 +960,58 @@ export function RoundManagerPanel(): JSX.Element {
         </Panel>
 
         <Panel className="p-5">
-          <SectionTitle
-            title="Classifica aggiornata"
-            description="Calcolata dal motore SIMPLIFIED_C07_V1 fino all’ultimo turno pubblicato o completato."
-          />
+          <SectionTitle title="Classifica" />
           <div className="mt-4">
             <StandingsTable standings={state.standings} compact />
           </div>
         </Panel>
       </div>
 
-      <Panel className="p-4">
-        <SectionTitle title="Disponibilità" description="Pause, ritiri e riattivazioni future." />
-        <div className="mt-4 max-h-[64vh] overflow-auto">
-          <div className="grid gap-1.5">
-            {state.participants.map((participant) => (
-              <ParticipantRow
-                key={participant.id}
-                participant={participant}
-                targetRound={suggested}
-                busy={busy !== null}
-                onAction={(input) =>
-                  void run(`availability:${participant.id}`, () =>
-                    window.arbiterDesk.rounds.setAvailability(input)
-                  )
-                }
+      {infoOpen && detail !== null ? (
+        <Modal
+          title={`Info turno ${detail.roundNumber}`}
+          description="Dati tecnici del turno, utili per assistenza e controllo."
+          onClose={() => setInfoOpen(false)}
+        >
+          <div className="grid gap-3">
+            <TechnicalDetails summary="Abbinamento">
+              <TechnicalRow label="Stato" value={roundLabel(detail.status)} />
+              <TechnicalRow label="Motore" value={detail.engineVersion ?? '—'} />
+              <TechnicalRow label="Hash input" value={detail.inputHash ?? '—'} />
+              <TechnicalRow
+                label="Generato"
+                value={detail.generatedAt === null ? '—' : formatDate(detail.generatedAt)}
               />
-            ))}
+              <TechnicalRow
+                label="Pubblicato"
+                value={detail.publishedAt === null ? '—' : formatDate(detail.publishedAt)}
+              />
+              <TechnicalRow
+                label="Concluso"
+                value={detail.completedAt === null ? '—' : formatDate(detail.completedAt)}
+              />
+              <TechnicalRow
+                label="Abbinamento aggiornato"
+                value={detail.stale ? 'no' : 'sì'}
+              />
+            </TechnicalDetails>
+
+            <TechnicalDetails summary={`Avvisi (${detail.warnings.length})`}>
+              {detail.warnings.length === 0 ? (
+                <p>Nessun avviso.</p>
+              ) : (
+                detail.warnings.map((warning) => (
+                  <TechnicalRow
+                    key={warning.id}
+                    label={warning.code}
+                    value={warning.message}
+                  />
+                ))
+              )}
+            </TechnicalDetails>
           </div>
-        </div>
-        <p className="mt-4 rounded-xl border border-white/5 bg-surface-950/40 px-3 py-2 text-[10px] leading-4 text-slate-500">
-          Un ritardatario si aggiunge dalla scheda Giocatori/Squadre. Alla prima generazione
-          successiva riceve bye a 0 punti per i turni già giocati, senza cancellare lo storico.
-        </p>
-      </Panel>
+        </Modal>
+      ) : null}
 
       {forfeitItem === null ? null : (
         <ForfeitPicker
@@ -1104,89 +1110,6 @@ export function RoundManagerPanel(): JSX.Element {
           }}
         />
       )}
-    </div>
-  )
-}
-
-function ParticipantRow({
-  participant,
-  targetRound,
-  busy,
-  onAction
-}: {
-  participant: RoundParticipantView
-  targetRound: number
-  busy: boolean
-  onAction: (input: AvailabilityInput) => void
-}): JSX.Element {
-  const paused = participant.pausedRounds.includes(targetRound)
-
-  return (
-    <div className="rounded-xl border border-white/5 bg-white/[0.02] px-3 py-2">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <p className="text-xs text-slate-200">{participant.displayName}</p>
-          <p className="numeric mt-0.5 text-[10px] text-slate-600">
-            {participant.tpn === null ? '—' : `TPN ${participant.tpn}`}
-            {participant.entryRound > 1 ? ` · entra al turno ${participant.entryRound}` : ''}
-          </p>
-        </div>
-        <Badge
-          tone={
-            participant.isWithdrawn || !participant.isActive
-              ? 'rose'
-              : paused
-                ? 'amber'
-                : 'emerald'
-          }
-        >
-          {participant.isWithdrawn || !participant.isActive
-            ? 'Ritirato'
-            : paused
-              ? `Pausa T${targetRound}`
-              : 'Disponibile'}
-        </Badge>
-      </div>
-      <div className="mt-2 flex flex-wrap gap-1">
-        <Button
-          variant="ghost"
-          className="px-2 py-1 text-[10px]"
-          disabled={busy || participant.isWithdrawn || !participant.isActive}
-          onClick={() =>
-            onAction({
-              entityId: participant.id,
-              action: paused ? 'UNPAUSE_ROUND' : 'PAUSE_ROUND',
-              roundNumber: targetRound
-            })
-          }
-        >
-          {paused ? <Play size={11} /> : <Pause size={11} />}
-          {paused ? 'Rimuovi pausa' : `Pausa T${targetRound}`}
-        </Button>
-        <Button
-          variant="ghost"
-          className="px-2 py-1 text-[10px]"
-          disabled={busy}
-          onClick={() =>
-            onAction({
-              entityId: participant.id,
-              action:
-                participant.isWithdrawn || !participant.isActive
-                  ? 'REACTIVATE'
-                  : 'WITHDRAW'
-            })
-          }
-        >
-          {participant.isWithdrawn || !participant.isActive ? (
-            <UserPlus size={11} />
-          ) : (
-            <UserMinus size={11} />
-          )}
-          {participant.isWithdrawn || !participant.isActive
-            ? 'Riattiva'
-            : 'Ritira'}
-        </Button>
-      </div>
     </div>
   )
 }
@@ -1291,10 +1214,7 @@ function MatchTables({
                   />
                 </td>
                 <td className="px-3 py-2 text-xs text-slate-100">
-                  {match.blackName ?? 'BYE'}
-                  <span className="ml-2 text-[10px] text-slate-600">
-                    {resultLabel(match.result)}
-                  </span>
+                  {match.blackName ?? 'Riposo'}
                 </td>
                 <td className="numeric px-3 py-2 text-right text-[11px] text-slate-400">
                   {pointsLabel(match.whiteBoardPointsX2)} –{' '}
@@ -1402,7 +1322,9 @@ function TeamMatchBlock({
       </td>
       <td className="numeric px-3 py-3 text-xs text-slate-300">
         {match.tableNumber}
-        {isBye ? <div className="mt-1 text-[9px] text-amber-300">{match.byeType}</div> : null}
+        {isBye ? (
+          <div className="mt-1 text-[10px] text-amber-300">{byeTypeLabel(match.byeType)}</div>
+        ) : null}
       </td>
       <td className="px-3 py-3" colSpan={5}>
         <div className="grid gap-2">
@@ -1415,20 +1337,14 @@ function TeamMatchBlock({
               <MatchWarningDots warnings={match.warnings} />
             </span>
             <span className="numeric text-[11px] text-slate-400">
-              MP {pointsLabel(match.whiteMatchPointsX2)} · GP{' '}
+              Incontro {pointsLabel(match.whiteMatchPointsX2)} · Scacchiere{' '}
               {pointsLabel(match.whiteBoardPointsX2)}
             </span>
           </div>
 
           {isBye ? (
             <p className="rounded-lg border border-amber-400/10 bg-amber-400/5 px-3 py-2 text-[11px] text-amber-200/80">
-              {match.byeType === 'PAIRING_BYE'
-                ? 'Bye di abbinamento: 1 punto individuale o 2 MP + B/2 GP a squadre.'
-                : match.byeType === 'REQUESTED_BYE'
-                  ? 'Bye richiesto: valore secondo la modalità configurata.'
-                  : match.byeType === 'FORFEIT'
-                    ? 'Forfait: vittoria assegnata all’avversario presente secondo la scala configurata.'
-                    : 'Bye da calendario Berger: 0 punti.'}
+              {byeTypeLabel(match.byeType)}
             </p>
           ) : (
             <div className="grid gap-1.5">
@@ -1437,7 +1353,6 @@ function TeamMatchBlock({
                 .map((game) => {
                   const whitePlayer = game.whitePlayerId
                   const blackPlayer = game.blackPlayerId
-                  const whiteIsHome = game.boardNumber % 2 === 1
                   const key = `b:${match.id}:${game.boardNumber}`
 
                   return (
@@ -1448,13 +1363,10 @@ function TeamMatchBlock({
                       <span className="numeric text-[10px] text-slate-500">
                         {game.boardNumber}
                       </span>
-                      <span className="truncate text-[11px] text-slate-200">
-                        <span className="numeric mr-1 text-[9px] text-slate-500">B</span>
-                        {playerName(players, whitePlayer)}
-                        <span className="ml-1 text-[9px] text-emerald-300/60">
-                          {whiteIsHome ? 'C' : 'T'}
-                        </span>
-                      </span>
+                       <span className="truncate text-[11px] text-slate-200">
+                         <span className="numeric mr-1 text-[9px] text-slate-500">B</span>
+                         {playerName(players, whitePlayer)}
+                       </span>
                       <ResultControl
                         result={game.result}
                         disabled={!results || busy}
@@ -1473,9 +1385,6 @@ function TeamMatchBlock({
                       <span className="truncate text-right text-[11px] text-slate-200">
                         <span className="numeric mr-1 text-[9px] text-slate-500">N</span>
                         {playerName(players, blackPlayer)}
-                        <span className="ml-1 text-[9px] text-sky-300/60">
-                          {whiteIsHome ? 'T' : 'C'}
-                        </span>
                       </span>
                     </div>
                   )
@@ -1492,10 +1401,10 @@ function TeamMatchBlock({
             </span>
             <div className="flex items-center gap-2">
               <span className="numeric text-[11px] text-slate-400">
-                MP {pointsLabel(match.blackMatchPointsX2)} · GP{' '}
+                Incontro {pointsLabel(match.blackMatchPointsX2)} · Scacchiere{' '}
                 {pointsLabel(match.blackBoardPointsX2)}
               </span>
-              <span className="numeric text-[10px] text-slate-600">
+              <span className="numeric text-[10px] text-slate-500">
                 {boards} scacchiere
               </span>
               <MatchActions
@@ -1565,14 +1474,14 @@ function MatchActions({
         <Button
           variant="ghost"
           className="px-2 py-1 text-amber-300"
-          title="Forfait dell’intero match"
+          title="Forfait dell’incontro"
           disabled={busy}
           onClick={() => onMatchForfeit(match)}
         >
           <ShieldAlert size={12} />
         </Button>
       ) : null}
-      {match.isManual ? <Badge tone="amber">manuale</Badge> : null}
+      {match.isManual ? <Badge tone="amber">Modificato</Badge> : null}
     </div>
   )
 }
@@ -1591,7 +1500,7 @@ function MatchWarningDots({
       {warnings.map((warning) => (
         <span
           key={warning.id}
-          title={warning.message}
+          title={roundWarningMessage(warning.code)}
           className={`inline-block h-1.5 w-1.5 rounded-full ${
             warning.acknowledged ? 'bg-slate-600' : 'bg-amber-400'
           }`}
@@ -1651,8 +1560,8 @@ function ForfeitPicker({
       title="Risultato forfait"
       description={
         mode === 'TEAM'
-          ? 'Seleziona il risultato della scacchiera. Per l’intero match usa l’azione Forfait.'
-          : 'Seleziona il forfeit del giocatore assente.'
+          ? 'Seleziona il risultato della scacchiera. Per l’intero incontro usa l’azione Forfait.'
+          : 'Seleziona il forfait del giocatore assente.'
       }
       onClose={onClose}
     >
@@ -1881,8 +1790,8 @@ function LineupModal({
       title={`Formazione · tavolo ${match.tableNumber}`}
       description={
         enforceBoardOrder
-          ? 'Ordine di formazione vincolato: i giocatori selezionati restano nell’ordine del roster.'
-          : 'Ordine libero: trascina una scacchiera sull’altra per scambiare i giocatori.'
+          ? 'I giocatori selezionati restano nell’ordine della formazione.'
+          : 'Trascina una scacchiera sull’altra per scambiare i giocatori.'
       }
       onClose={onClose}
       wide
@@ -1917,14 +1826,13 @@ function LineupModal({
             checked={confirm}
             onChange={setConfirm}
             label="Confermo la correzione dopo la pubblicazione"
-            hint="La correzione è registrata nell’audit, crea uno snapshot e ricalcola i risultati interessati. Le scacchiere con giocatori cambiati tornano PENDING."
+            hint="La correzione crea una copia di sicurezza e ricalcola i risultati. Le scacchiere con giocatori cambiati tornano da giocare."
           />
         ) : null}
 
         {home.includes(null) || away.includes(null) ? (
           <p className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] leading-4 text-amber-200">
-            Le scacchiere senza giocatore diventano forfait. Non esiste un numero minimo
-            artificiale di giocatori in formazione.
+            Le scacchiere senza giocatore diventano forfait.
           </p>
         ) : null}
 
@@ -1983,7 +1891,7 @@ function AvailabilityModal({
         {generated === undefined ? null : (
           <p className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] leading-4 text-amber-200">
             Il turno {targetRound} è già {roundLabel(generated.status)}. Per cambiare la
-            disponibilità di quel turno devi rigenerarlo, creando prima uno snapshot.
+            disponibilità di quel turno devi rigenerarlo, con una copia di sicurezza.
           </p>
         )}
 
@@ -2071,7 +1979,7 @@ function MatchForfeitModal({
   return (
     <Modal
       title={`Forfait · tavolo ${match.tableNumber}`}
-      description="Assegna il forfait a tutte le scacchiere del match e ricalcola GP e MP secondo la scala configurata. Le formazioni restano registrate e correggibili."
+      description="Assegna il forfait a tutte le scacchiere dell’incontro e ricalcola punti incontro e punti scacchiere."
       onClose={onClose}
     >
       <div className="grid gap-2">

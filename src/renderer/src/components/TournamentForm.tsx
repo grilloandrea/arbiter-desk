@@ -12,6 +12,7 @@ import type {
 } from '@shared/domain'
 import { tieBreakLabel } from '../lib/format'
 import { Button, Checkbox, Field, Input, Panel, Select } from './ui'
+import { ErrorAlert } from './feedback'
 
 const ALL_TIE_BREAKS: readonly TieBreakCode[] = [
   'BH-C1',
@@ -61,7 +62,7 @@ export function TournamentForm({
   const [values, setValues] = useState<TournamentSettingsInput>(settingsFromInitial(initial))
   const [submitting, setSubmitting] = useState(false)
   const [addTieBreak, setAddTieBreak] = useState<TieBreakCode | ''>('')
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
 
   const update = <K extends keyof TournamentSettingsInput>(
     key: K,
@@ -96,7 +97,7 @@ export function TournamentForm({
             : null
       })
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : 'Errore sconosciuto')
+      setError(submitError)
     } finally {
       setSubmitting(false)
     }
@@ -165,14 +166,16 @@ export function TournamentForm({
               </Select>
             </Field>
           ) : null}
-          <Field label="Scacchiere per squadra" hint="Nessun limite massimo; applicabile ai tornei a squadre.">
-            <Input
-              type="number"
-              min={1}
-              value={values.boardsPerTeam}
-              onChange={(event) => update('boardsPerTeam', Number(event.target.value))}
-            />
-          </Field>
+          {values.mode === 'TEAM' ? (
+            <Field label="Scacchiere per squadra">
+              <Input
+                type="number"
+                min={1}
+                value={values.boardsPerTeam}
+                onChange={(event) => update('boardsPerTeam', Number(event.target.value))}
+              />
+            </Field>
+          ) : null}
           <Field label="Colore iniziale">
             <Select
               value={values.initialColor}
@@ -189,15 +192,15 @@ export function TournamentForm({
                 update('initialRankingRule', event.target.value as InitialRankingRule)
               }
             >
-              <option value="FIDE_FSI">FIDE, poi FSI</option>
-              <option value="FSI_FIDE">FSI, poi FIDE</option>
-              <option value="FIDE_FIRST">Accreditati FIDE prima</option>
-              <option value="MANUAL">Manuale</option>
-              <option value="RANDOM">Sorteggio con seed</option>
+              <option value="FIDE_FSI">Elo FIDE, poi FSI</option>
+              <option value="FSI_FIDE">Elo FSI, poi FIDE</option>
+              <option value="FIDE_FIRST">Accreditati FIDE per primi</option>
+              <option value="MANUAL">Ordine manuale</option>
+              <option value="RANDOM">Ordine casuale</option>
             </Select>
           </Field>
           {values.initialRankingRule === 'RANDOM' ? (
-            <Field label="Seed sorteggio" hint="Salvato nel torneo per riprodurre l’ordine.">
+            <Field label="Codice del sorteggio" hint="Consente di ripetere lo stesso ordine.">
               <Input
                 value={values.initialSeed ?? ''}
                 onChange={(event) => update('initialSeed', event.target.value)}
@@ -210,20 +213,22 @@ export function TournamentForm({
               value={values.scoringGame}
               onChange={(event) => update('scoringGame', event.target.value as ScoringGame)}
             >
-              <option value="1-0.5-0">1 - 0.5 - 0</option>
-              <option value="3-1-0">3 - 1 - 0</option>
+              <option value="1-0.5-0">1 – ½ – 0</option>
+              <option value="3-1-0">3 – 1 – 0</option>
             </Select>
           </Field>
-          <Field label="Punteggio match (squadre)">
-            <Select
-              value={values.scoringMatch}
-              onChange={(event) => update('scoringMatch', event.target.value as ScoringMatch)}
-            >
-              <option value="2-1-0">2 - 1 - 0</option>
-              <option value="3-1-0">3 - 1 - 0</option>
-            </Select>
-          </Field>
-          <Field label="Bye richiesto">
+          {values.mode === 'TEAM' ? (
+            <Field label="Punteggio incontro">
+              <Select
+                value={values.scoringMatch}
+                onChange={(event) => update('scoringMatch', event.target.value as ScoringMatch)}
+              >
+                <option value="2-1-0">2 – 1 – 0</option>
+                <option value="3-1-0">3 – 1 – 0</option>
+              </Select>
+            </Field>
+          ) : null}
+          <Field label="Punti per riposo richiesto">
             <Select
               value={String(values.byePointsMode)}
               onChange={(event) =>
@@ -231,10 +236,10 @@ export function TournamentForm({
               }
             >
               <option value="0">0 punti</option>
-              <option value="0.5">0.5 punti</option>
+              <option value="0.5">0,5 punti</option>
             </Select>
           </Field>
-          <Field label="Anno di riferimento categorie" hint="Facoltativo; usato dai filtri Under/Over.">
+          <Field label="Anno di riferimento categorie" hint="Serve per i filtri Under/Over.">
             <Input
               type="number"
               min={1900}
@@ -250,25 +255,20 @@ export function TournamentForm({
           </Field>
         </div>
 
-        <div className="mt-4">
-          <Checkbox
-            checked={values.enforceBoardOrder}
-            onChange={(checked) => update('enforceBoardOrder', checked)}
-            label="Mantieni l’ordine di formazione"
-            hint="Le riserve entrano rispettando l’ordine del roster."
-          />
-        </div>
+        {values.mode === 'TEAM' ? (
+          <div className="mt-4">
+            <Checkbox
+              checked={values.enforceBoardOrder}
+              onChange={(checked) => update('enforceBoardOrder', checked)}
+              label="Mantieni l’ordine di formazione"
+            />
+          </div>
+        ) : null}
       </Panel>
 
       <Panel className="p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-100">Spareggi in ordine</h3>
-            <p className="mt-1 text-xs leading-5 text-slate-500">
-              I criteri vengono applicati solo ai gruppi ancora pari. GP è specifico per i
-              tornei a squadre.
-            </p>
-          </div>
+          <h3 className="text-sm font-semibold text-slate-100">Spareggi</h3>
           <div className="flex items-center gap-2">
             <Select
               value={addTieBreak}
@@ -354,16 +354,12 @@ export function TournamentForm({
 
       {values.pairingSystem === 'ROUND_ROBIN' && values.tieBreaks.some((code) => code === 'BH' || code === 'BH-C1') ? (
         <p className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-xs leading-5 text-amber-200">
-          Buchholz non è consigliato nei gironi all’italiana. Il motore lo applicherà comunque
-          con un warning.
+          Il Buchholz è poco indicato nei gironi all’italiana; se selezionato, verrà comunque
+          calcolato.
         </p>
       ) : null}
 
-      {error === null ? null : (
-        <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-xs leading-5 text-rose-200">
-          {error}
-        </p>
-      )}
+      <ErrorAlert error={error} />
 
       <div className="flex items-center justify-end gap-2">
         <Button variant="ghost" onClick={onCancel} disabled={submitting}>

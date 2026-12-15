@@ -8,7 +8,7 @@ import type {
   PrintStandingsDocument
 } from '@shared/print'
 import { PRINT_DOCUMENT_LABELS } from '@shared/print'
-import type { MatchByeType, RoundStatus, TieBreakCode } from '@shared/domain'
+import type { MatchByeType, TieBreakCode } from '@shared/domain'
 
 function formatGeneratedAt(value: string): string {
   try {
@@ -84,13 +84,6 @@ function byeLabel(byeType: MatchByeType): string {
   }
 }
 
-function roundStatusLabel(status: RoundStatus | null): string {
-  if (status === 'DRAFT') return 'Bozza'
-  if (status === 'PUBLISHED') return 'Pubblicato'
-  if (status === 'COMPLETED') return 'Completato'
-  return ''
-}
-
 function modeLabel(mode: 'INDIVIDUAL' | 'TEAM'): string {
   return mode === 'INDIVIDUAL' ? 'Individuale' : 'Squadre'
 }
@@ -104,10 +97,10 @@ function tieBreakHeader(code: TieBreakCode): string {
     'BH-C1': 'BH-C1',
     BH: 'BH',
     SB: 'SB',
-    GP: 'GP',
-    DE: 'DE',
-    WIN: 'WIN',
-    BWG: 'BWG'
+    GP: 'Scacchiere',
+    DE: 'Diretto',
+    WIN: 'Vittorie',
+    BWG: 'Vitt. Nero'
   }
   return labels[code]
 }
@@ -126,22 +119,18 @@ function PageFrame({
   children: ReactNode
 }): JSX.Element {
   const meta = document.meta
-  const headerMeta: string[] = [
-    modeLabel(meta.mode),
-    pairingLabel(meta.pairingSystem)
-  ]
+  const headerMeta: string[] = [modeLabel(meta.mode), pairingLabel(meta.pairingSystem)]
 
   if (meta.roundNumber !== null) {
-    const status = roundStatusLabel(meta.roundStatus)
-    headerMeta.push(`Turno ${meta.roundNumber}${status === '' ? '' : ` · ${status}`}`)
+    headerMeta.push(`Turno ${meta.roundNumber}`)
+  }
+
+  if (meta.roundStatus === 'DRAFT') {
+    headerMeta.push('Bozza')
   }
 
   if (meta.throughRound !== null) {
     headerMeta.push(`Fino al turno ${meta.throughRound}`)
-  }
-
-  if (meta.filter.kind !== 'ALL') {
-    headerMeta.push(`Filtro: ${meta.filterLabel ?? ''}`)
   }
 
   return (
@@ -162,9 +151,7 @@ function PageFrame({
       </header>
       <div className="print-content">{children}</div>
       <footer className="print-footer">
-        <span>
-          {meta.engineNote} · {formatGeneratedAt(meta.generatedAt)}
-        </span>
+        <span>ArbiterDesk · Stampato il {formatGeneratedAt(meta.generatedAt)}</span>
         <span className="numeric">
           Pagina {pageNumber} / {totalPages}
         </span>
@@ -209,8 +196,8 @@ function RosterPrint({ document }: { document: PrintRosterDocument }): JSX.Eleme
                   <th>Cat.</th>
                   <th>Fed.</th>
                   <th className="right">Elo</th>
-                  <th>Squadra / Club</th>
-                  <th>Fascia</th>
+                  <th>Squadra / circolo</th>
+                  <th>Categoria</th>
                 </tr>
               </thead>
               <tbody>
@@ -251,8 +238,6 @@ function RosterPrint({ document }: { document: PrintRosterDocument }): JSX.Eleme
 }
 
 function PairingsPrint({ document }: { document: PrintPairingsDocument }): JSX.Element {
-  const round = document.meta.roundNumber
-
   return (
     <>
       {document.pages.map((page) => (
@@ -263,8 +248,10 @@ function PairingsPrint({ document }: { document: PrintPairingsDocument }): JSX.E
           totalPages={page.totalPages}
           subtitle={
             page.matches.length === 0
-              ? `Turno ${round ?? '—'} · nessun abbinamento`
-              : `Turno ${round ?? '—'} · ${document.meta.mode === 'TEAM' ? 'Casa / Ospite e scacchiere' : 'Bianco / Nero'}`
+              ? 'Nessun abbinamento'
+              : document.meta.mode === 'TEAM'
+                ? 'Casa / Ospite e scacchiere'
+                : 'Bianco / Nero'
           }
         >
           {page.matches.length === 0 ? (
@@ -283,7 +270,6 @@ function PairingsPrint({ document }: { document: PrintPairingsDocument }): JSX.E
                       </div>
                       <div className="pairing-team-title">
                         <span>{match.whiteName}</span>
-                        <span className="match-points">{byeLabel(match.byeType)}</span>
                       </div>
                     </article>
                   )
@@ -298,8 +284,10 @@ function PairingsPrint({ document }: { document: PrintPairingsDocument }): JSX.E
                         Tavolo {match.tableNumber}
                       </span>
                       <span className="pairing-status">
-                        {match.isManual ? 'Abbinamento manuale' : 'Abbinamento'}
-                        {match.byeType === 'FORFEIT' ? ' · forfait' : ''}
+                        {match.isManual ? 'Modificato' : ''}
+                        {match.byeType === 'FORFEIT'
+                          ? `${match.isManual ? ' · ' : ''}Forfait`
+                          : ''}
                       </span>
                     </div>
                     {isTeam ? (
@@ -398,7 +386,7 @@ function ScoreSheetsPrint({
           document={document}
           pageNumber={page.pageNumber}
           totalPages={page.totalPages}
-          subtitle={`Turno ${document.meta.roundNumber ?? '—'} · segnapunti ritagliabili (risultati in bianco)`}
+          subtitle="Spazi vuoti per i risultati"
         >
           {page.cards.length === 0 ? (
             <div className="empty-note">Nessun tavolo da stampare per questo turno.</div>
@@ -506,8 +494,8 @@ function StandingsPrint({
           totalPages={page.totalPages}
           subtitle={
             filtered
-              ? `${document.filterLabel} · ${page.rows.length} di ${document.totalParticipants} partecipanti · la classifica ufficiale non cambia`
-              : `${document.totalParticipants} partecipanti · ${document.meta.engineNote}`
+              ? `${document.filterLabel} · ${page.rows.length} di ${document.totalParticipants} partecipanti`
+              : `${document.totalParticipants} partecipanti`
           }
         >
           {page.rows.length === 0 ? (
@@ -568,9 +556,7 @@ function StandingsPrint({
               </table>
               {filtered ? (
                 <div className="table-note">
-                  Le posizioni e i valori degli spareggi restano quelli della classifica
-                  ufficiale calcolata sull’intero torneo; “Pos. ass.” è la posizione
-                  assoluta, “Pos. filtro” la numerazione progressiva del sottoinsieme
+                  Pos. ass. = classifica ufficiale · Pos. filtro = posizione nel gruppo
                   filtrato.
                 </div>
               ) : null}
@@ -705,8 +691,8 @@ function CrosstablePrint({
               </table>
               <div className="crosstable-legend">
                 {isTeam
-                  ? 'Punti match dal punto di vista della squadra di riga; sotto, punteggio scacchiere (es. 2½–1½). C = Casa, O = Ospite, T# = turno. Un doppio girone mostra due incontri nella stessa cella. Le colonne seguono l’ordine di riga.'
-                  : 'Risultati dal punto di vista del partecipante di riga. B = Bianco, N = Nero, T# = turno. Un doppio girone mostra due incontri nella stessa cella. Le colonne seguono l’ordine di riga.'}
+                  ? 'Punti incontro della squadra di riga; sotto, punteggio scacchiere. C = Casa · O = Ospite · T = turno.'
+                  : 'Risultati dal punto di vista del partecipante di riga. B = Bianco · N = Nero · T = turno.'}
               </div>
             </div>
           )}

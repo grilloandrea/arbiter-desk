@@ -1,7 +1,7 @@
 import { GripVertical, Pencil, Plus, Search, Trash2, UserRound, Users } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import type { PlayerDraft, PlayerRecord, TeamRecord } from '@shared/domain'
-import { errorMessage, splitPausedRounds, unwrap } from '../../lib/format'
+import { errorMessage, splitPausedRounds, unwrap, UiError } from '../../lib/format'
 import {
   Badge,
   Button,
@@ -14,6 +14,7 @@ import {
   SectionTitle,
   Select
 } from '../../components/ui'
+import { ErrorAlert } from '../../components/feedback'
 import { useWorkspace } from './workspaceContext'
 
 function numberOrZero(value: string): number {
@@ -101,7 +102,7 @@ function PlayerForm({
     player === null ? emptyValues(snapshot.teams) : valuesFromPlayer(player)
   )
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
   const [transferConfirmed, setTransferConfirmed] = useState(false)
   const firstNameRef = useRef<HTMLInputElement>(null)
   const teamMode = snapshot.tournament.mode === 'TEAM'
@@ -129,7 +130,14 @@ function PlayerForm({
 
   const submit = async (): Promise<void> => {
     if (transferNeedsConfirmation && !transferConfirmed) {
-      setError('Conferma esplicitamente il trasferimento dopo l’inizio del torneo.')
+      setError(
+        new UiError(
+          'TRANSFER_CONFIRMATION_REQUIRED',
+          'Transfer confirmation is required',
+          undefined,
+          'Conferma il cambio di squadra.'
+        )
+      )
       return
     }
 
@@ -174,7 +182,7 @@ function PlayerForm({
         resetForNext()
       }
     } catch (submitError) {
-      setError(errorMessage(submitError))
+      setError(submitError)
     } finally {
       setSubmitting(false)
     }
@@ -283,7 +291,7 @@ function PlayerForm({
             onChange={(event) => set('fideId', event.target.value)}
           />
         </Field>
-        <Field label="Turni di pausa" hint="Numeri separati da virgola, es. 2, 4">
+        <Field label="Turni di assenza" hint="Numeri separati da virgola, es. 2, 4">
           <Input
             value={values.pausedRounds}
             onChange={(event) => set('pausedRounds', event.target.value)}
@@ -306,7 +314,7 @@ function PlayerForm({
                 ))}
               </Select>
             </Field>
-            <Field label="Ordine roster" hint="Lasciare vuoto per il prossimo posto disponibile.">
+            <Field label="Ordine in formazione" hint="Vuoto = prossimo posto disponibile.">
               <Input
                 type="number"
                 min={1}
@@ -316,7 +324,7 @@ function PlayerForm({
             </Field>
           </>
         ) : (
-          <Field label="TPN" hint="Lasciare vuoto per assegnare il prossimo numero.">
+          <Field label="TPN" hint="Vuoto = prossimo numero.">
             <Input
               type="number"
               min={1}
@@ -332,14 +340,10 @@ function PlayerForm({
           checked={values.isActive}
           onChange={(checked) => set('isActive', checked)}
           label="Giocatore attivo"
-          hint="I giocatori inattivi non entrano nel pool di abbinamento."
         />
         {transferNeedsConfirmation ? (
           <div className="grid gap-2 rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-3 text-xs leading-5 text-amber-200">
-            <p>
-              Cambio squadra dopo l’inizio: verrà creato uno snapshot e registrata una correzione
-              esplicita nell’audit.
-            </p>
+            <p>Cambio squadra dopo l’inizio del torneo: verrà registrata una correzione.</p>
             <label className="flex items-center gap-2 text-amber-100">
               <input
                 type="checkbox"
@@ -347,21 +351,17 @@ function PlayerForm({
                 onChange={(event) => setTransferConfirmed(event.target.checked)}
                 className="h-4 w-4 accent-amber-400"
               />
-              Confermo il trasferimento e la correzione storica
+              Confermo il cambio di squadra
             </label>
           </div>
         ) : null}
       </div>
 
-      {error === null ? null : (
-        <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-xs leading-5 text-rose-200">
-          {error}
-        </p>
-      )}
+      <ErrorAlert error={error} />
 
       <div className="flex items-center justify-between gap-3">
-        <p className="text-[11px] text-slate-600">
-          {quick ? 'Premi Invio per salvare e passare al record successivo.' : 'Invio salva il record.'}
+        <p className="text-[11px] text-slate-500">
+          {quick ? 'Invio salva e apre il giocatore successivo.' : ''}
         </p>
         <div className="flex items-center gap-2">
           <Button variant="ghost" onClick={onClose} disabled={submitting}>
@@ -498,12 +498,7 @@ export function PlayersPanel(): JSX.Element {
     <div className="grid gap-5">
       <Panel className="p-5">
         <SectionTitle
-          title={teamMode ? 'Giocatori e roster' : 'Giocatori iscritti'}
-          description={
-            teamMode
-              ? 'Roster illimitato con titolari e riserve. Trascina una riga per riordinare il roster della stessa squadra.'
-              : 'TPN modificabile prima della pubblicazione del Turno 1. Trascina una riga per riordinare.'
-          }
+          title={teamMode ? 'Giocatori e formazione' : 'Iscritti'}
           action={
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -523,7 +518,7 @@ export function PlayersPanel(): JSX.Element {
                 }}
               >
                 <UserRound size={14} />
-                Nuovo giocatore
+                Nuovo iscritto
               </Button>
             </div>
           }
@@ -539,10 +534,6 @@ export function PlayersPanel(): JSX.Element {
               className="pl-9"
             />
           </div>
-          <div className="flex items-center gap-2">
-            <Badge>{players.length} visualizzati</Badge>
-            {canReorder ? <Badge tone="emerald">Riordino attivo</Badge> : <Badge tone="amber">Ordine bloccato</Badge>}
-          </div>
         </div>
 
         <div className="mt-4 max-h-[62vh] overflow-auto rounded-xl border border-white/5">
@@ -553,7 +544,7 @@ export function PlayersPanel(): JSX.Element {
               body={
                 teamMode
                   ? 'Aggiungi i giocatori alle squadre. Le riserve possono superare il numero di scacchiere.'
-                  : 'Inserisci almeno due giocatori per poter attivare il torneo.'
+                  : 'Inserisci almeno due giocatori per attivare il torneo.'
               }
             />
           ) : (
@@ -592,10 +583,16 @@ export function PlayersPanel(): JSX.Element {
                       <p className="text-xs font-medium text-slate-100">
                         {player.lastName} {player.firstName}
                       </p>
-                      <p className="mt-0.5 text-[10px] text-slate-600">
-                        {player.fideId === null ? 'Nessun FIDE ID' : player.fideId}
-                        {player.birthYear === null ? '' : ` · ${player.birthYear}`}
-                      </p>
+                      {player.fideId === null && player.birthYear === null ? null : (
+                        <p className="mt-0.5 text-[10px] text-slate-500">
+                          {[
+                            player.fideId === null ? null : `FIDE ${player.fideId}`,
+                            player.birthYear === null ? null : String(player.birthYear)
+                          ]
+                            .filter((part): part is string => part !== null)
+                            .join(' · ')}
+                        </p>
+                      )}
                     </td>
                     {teamMode ? (
                       <td className="px-3 py-2.5 text-xs text-slate-300">
@@ -649,11 +646,9 @@ export function PlayersPanel(): JSX.Element {
 
       {creating ? (
         <Modal
-          title={quick ? 'Inserimento rapido' : 'Nuovo giocatore'}
+          title={quick ? 'Inserimento rapido' : 'Nuovo iscritto'}
           description={
-            quick
-              ? 'Invio salva e riapre subito un nuovo record mantenendo squadra, titolo ed Elo.'
-              : 'Tutti i campi dello schema sono disponibili.'
+            quick ? 'Invio salva e apre subito il giocatore successivo.' : undefined
           }
           onClose={() => setCreating(false)}
           wide
@@ -674,7 +669,6 @@ export function PlayersPanel(): JSX.Element {
       {editing !== null ? (
         <Modal
           title={`Modifica ${editing.firstName} ${editing.lastName}`}
-          description="Le modifiche vengono registrate nell’audit log e i medi Elo vengono ricalcolati."
           onClose={() => setEditing(null)}
           wide
         >

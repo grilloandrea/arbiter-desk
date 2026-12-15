@@ -1,7 +1,14 @@
-import { Lock, Pencil, ShieldCheck } from 'lucide-react'
+import { Lock, Pencil } from 'lucide-react'
 import { useState } from 'react'
 import type { TournamentSettingsInput } from '@shared/domain'
-import { errorMessage, modeLabel, pairingLabel, tieBreakLabel, unwrap } from '../../lib/format'
+import {
+  errorMessage,
+  modeLabel,
+  pairingLabel,
+  tieBreakLabel,
+  unwrap
+} from '../../lib/format'
+import { initialRankingLabel } from '../../lib/labels'
 import { TournamentForm } from '../../components/TournamentForm'
 import { Badge, Button, Modal, Panel, SectionTitle } from '../../components/ui'
 import { useWorkspace } from './workspaceContext'
@@ -26,42 +33,54 @@ function settingsOf(tournament: ReturnType<typeof useWorkspace>['snapshot']['tou
   }
 }
 
+function scoringLabel(value: string): string {
+  if (value === '1-0.5-0') return '1 – ½ – 0'
+  return value.replaceAll('-', ' – ')
+}
+
 export function SettingsPanel(): JSX.Element {
   const { snapshot, refresh, notify } = useWorkspace()
   const [editing, setEditing] = useState(false)
   const tournament = snapshot.tournament
   const editable = tournament.status === 'SETUP'
+  const teamMode = tournament.mode === 'TEAM'
 
-  const rows = [
+  const rows: [string, string][] = [
     ['Modalità', modeLabel(tournament.mode)],
     ['Sistema', pairingLabel(tournament.pairingSystem)],
-    ['Turni', String(tournament.totalRounds)],
-    [
-      'Scacchiere per squadra',
-      tournament.mode === 'TEAM' ? String(tournament.boardsPerTeam) : '—'
-    ],
-    [
-      'Ordine formazione',
-      tournament.mode === 'TEAM'
-        ? tournament.enforceBoardOrder
-          ? 'Vincolato'
-          : 'Libero'
-        : '—'
-    ],
-    ['Punteggio partita', tournament.scoringGame],
-    ['Punteggio match', tournament.scoringMatch],
-    ['Bye richiesto', `${tournament.byePointsMode} punti`],
-    ['Colore iniziale', tournament.initialColor === 'W' ? 'Bianco' : 'Nero'],
-    ['Ordinamento iniziale', tournament.initialRankingRule],
-    ['Anno categorie', tournament.categoryReferenceYear?.toString() ?? '—']
+    ['Turni', String(tournament.totalRounds)]
   ]
+
+  if (teamMode) {
+    rows.push(
+      ['Scacchiere per squadra', String(tournament.boardsPerTeam)],
+      ['Ordine formazione', tournament.enforceBoardOrder ? 'Vincolato' : 'Libero'],
+      ['Punteggio incontro', scoringLabel(tournament.scoringMatch)]
+    )
+  }
+
+  rows.push(
+    ['Punteggio partita', scoringLabel(tournament.scoringGame)],
+    ['Punti per riposo richiesto', `${tournament.byePointsMode === 0 ? '0' : '0,5'} punti`],
+    ['Colore iniziale', tournament.initialColor === 'W' ? 'Bianco' : 'Nero'],
+    ['Ordinamento iniziale', initialRankingLabel(tournament.initialRankingRule)],
+    ['Anno categorie', tournament.categoryReferenceYear?.toString() ?? '—']
+  )
+
+  if (tournament.initialRankingRule === 'RANDOM' && tournament.initialSeed !== null) {
+    rows.push(['Codice del sorteggio', tournament.initialSeed])
+  }
 
   return (
     <div className="grid gap-5">
       <Panel className="p-6">
         <SectionTitle
-          title="Configurazione del torneo"
-          description="Le impostazioni sono bloccate dopo l’attivazione per non invalidare abbinamenti e storico."
+          title="Impostazioni del torneo"
+          description={
+            editable
+              ? undefined
+              : 'Le impostazioni sono bloccate dopo l’attivazione del torneo.'
+          }
           action={
             <Button
               variant={editable ? 'primary' : 'secondary'}
@@ -69,7 +88,7 @@ export function SettingsPanel(): JSX.Element {
               disabled={!editable}
             >
               {editable ? <Pencil size={14} /> : <Lock size={14} />}
-              {editable ? 'Modifica configurazione' : 'Configurazione bloccata'}
+              {editable ? 'Modifica impostazioni' : 'Impostazioni bloccate'}
             </Button>
           }
         />
@@ -88,10 +107,7 @@ export function SettingsPanel(): JSX.Element {
       </Panel>
 
       <Panel className="p-6">
-        <SectionTitle
-          title="Spareggi"
-          description="Ordine applicato dal motore SIMPLIFIED_C07_V1. I criteri non applicabili vengono saltati, non azzerati."
-        />
+        <SectionTitle title="Spareggi" />
         <ol className="mt-4 grid gap-2">
           {tournament.tieBreaks.map((code, index) => (
             <li
@@ -102,8 +118,8 @@ export function SettingsPanel(): JSX.Element {
                 {index + 1}
               </span>
               <span className="text-xs font-medium text-slate-200">{tieBreakLabel(code)}</span>
-              {code === 'GP' && tournament.mode === 'INDIVIDUAL' ? (
-                <Badge tone="amber">Saltato nell’individuale</Badge>
+              {code === 'GP' && !teamMode ? (
+                <Badge tone="amber">Non applicato nell’individuale</Badge>
               ) : null}
             </li>
           ))}
@@ -113,37 +129,22 @@ export function SettingsPanel(): JSX.Element {
         </ol>
       </Panel>
 
-      <Panel className="p-6">
-        <div className="flex items-start gap-3">
-          <ShieldCheck className="mt-0.5 shrink-0 text-emerald-300" size={18} />
-          <div>
-            <h3 className="text-sm font-semibold text-slate-100">Perimetro regolamentare</h3>
-            <p className="mt-1 text-xs leading-5 text-slate-500">
-              Abbinamenti <span className="numeric">CUSTOM_WEIGHTED_SWISS_V1</span> e spareggi{' '}
-              <span className="numeric">SIMPLIFIED_C07_V1</span>. Non sono dichiarate certificazioni
-              FIDE Dutch C.04.3 o C.07 2026 complete.
-            </p>
-          </div>
-        </div>
-      </Panel>
-
       {editing ? (
         <Modal
-          title="Modifica configurazione"
-          description="Le modifiche sono consentite solo in preparazione e vengono registrate nell’audit log."
+          title="Modifica impostazioni"
           onClose={() => setEditing(false)}
           wide
         >
           <TournamentForm
             initial={settingsOf(tournament)}
-            submitLabel="Salva configurazione"
+            submitLabel="Salva impostazioni"
             onCancel={() => setEditing(false)}
             onSubmit={async (settings) => {
               try {
                 unwrap(await window.arbiterDesk.tournament.updateSettings(settings))
                 setEditing(false)
                 await refresh()
-                notify('Configurazione aggiornata.')
+                notify('Impostazioni aggiornate.')
               } catch (error) {
                 notify(errorMessage(error), 'error')
                 throw error

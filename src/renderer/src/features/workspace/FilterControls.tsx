@@ -187,21 +187,18 @@ export function FilterControls({
       ) : null}
 
       {entityKind === 'PLAYER' ? (
-        <p className="text-[10px] leading-4 text-slate-500">
-          Under/Over usano category_reference_year − birth_year: Under N include età ≤ N,
-          Over N include età ≥ N. I filtri non cambiano la classifica ufficiale e
-          mantengono visibile la posizione assoluta.
+        <p className="text-[11px] leading-4 text-slate-500">
+          Le categorie si calcolano sull’anno di riferimento del torneo. I filtri non modificano
+          le posizioni ufficiali.
           {ageMissing && referenceYear === null ? (
             <span className="mt-1 block text-amber-300">
-              Anno di riferimento categoria non impostato: il filtro selezionerà zero
-              partecipanti finché non viene configurato.
+              Imposta l’anno di riferimento nelle impostazioni per usare questo filtro.
             </span>
           ) : null}
         </p>
       ) : (
-        <p className="text-[10px] leading-4 text-slate-500">
-          Per le squadre è disponibile il filtro per Elo medio di squadra; i filtri
-          anagrafici individuali non si applicano alla classifica a squadre.
+        <p className="text-[11px] leading-4 text-slate-500">
+          Nelle classifiche a squadre è disponibile il filtro per Elo medio.
         </p>
       )}
     </div>

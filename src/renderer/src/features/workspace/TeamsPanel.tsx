@@ -1,4 +1,4 @@
-import { GripVertical, Pencil, Plus, Shield, Trash2, Users } from 'lucide-react'
+import { GripVertical, Pencil, Plus, Trash2, Users } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import type { TeamDraft, TeamRecord } from '@shared/domain'
 import { errorMessage, splitPausedRounds, unwrap } from '../../lib/format'
@@ -13,6 +13,7 @@ import {
   Panel,
   SectionTitle
 } from '../../components/ui'
+import { ErrorAlert } from '../../components/feedback'
 import { useWorkspace } from './workspaceContext'
 
 function TeamForm({
@@ -31,7 +32,7 @@ function TeamForm({
   const [withdrawn, setWithdrawn] = useState(team?.isWithdrawn ?? false)
   const [paused, setPaused] = useState(team?.pausedRounds.join(', ') ?? '')
   const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
   const nameRef = useRef<HTMLInputElement>(null)
 
   const submit = async (): Promise<void> => {
@@ -56,7 +57,7 @@ function TeamForm({
       notify(team === null ? 'Squadra creata.' : 'Squadra aggiornata.')
       onSaved()
     } catch (submitError) {
-      setError(errorMessage(submitError))
+      setError(submitError)
     } finally {
       setSubmitting(false)
     }
@@ -83,7 +84,7 @@ function TeamForm({
         <Field label="Circolo / società">
           <Input value={club} onChange={(event) => setClub(event.target.value)} />
         </Field>
-        <Field label="TPN" hint="Lasciare vuoto per il prossimo numero.">
+        <Field label="TPN" hint="Vuoto = prossimo numero.">
           <Input
             type="number"
             min={1}
@@ -91,7 +92,7 @@ function TeamForm({
             onChange={(event) => setTpn(event.target.value)}
           />
         </Field>
-        <Field label="Turni di pausa" hint="Numeri separati da virgola">
+        <Field label="Turni di assenza" hint="Numeri separati da virgola">
           <Input value={paused} onChange={(event) => setPaused(event.target.value)} />
         </Field>
       </div>
@@ -99,20 +100,14 @@ function TeamForm({
         checked={withdrawn}
         onChange={setWithdrawn}
         label="Squadra ritirata"
-        hint="Non entra nel pool di abbinamento."
       />
 
       <div className="rounded-xl border border-white/5 bg-surface-950/40 px-4 py-3 text-[11px] leading-5 text-slate-500">
-        {snapshot.players.filter((player) => player.teamId === team?.id).length} giocatori nel
-        roster attuale. Le riserve non hanno limite; il media Elo usa i primi{' '}
-        {snapshot.tournament.boardsPerTeam} giocatori attivi per ordine roster.
+        {snapshot.players.filter((player) => player.teamId === team?.id).length} giocatori in
+        formazione. L’Elo medio usa i primi {snapshot.tournament.boardsPerTeam} giocatori attivi.
       </div>
 
-      {error === null ? null : (
-        <p role="alert" className="rounded-xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-xs leading-5 text-rose-200">
-          {error}
-        </p>
-      )}
+      <ErrorAlert error={error} />
 
       <div className="flex items-center justify-end gap-2">
         <Button variant="ghost" onClick={onClose} disabled={submitting}>
@@ -156,9 +151,7 @@ export function TeamsPanel(): JSX.Element {
     next.splice(to, 0, moved)
 
     try {
-      unwrap(
-        await window.arbiterDesk.teams.reorder(next.map((team) => team.id))
-      )
+      unwrap(await window.arbiterDesk.teams.reorder(next.map((team) => team.id)))
       await refresh()
       notify('Ordine squadre aggiornato.')
     } catch (error) {
@@ -187,7 +180,6 @@ export function TeamsPanel(): JSX.Element {
       <Panel className="p-5">
         <SectionTitle
           title="Squadre"
-          description="Roster illimitato, titolari e riserve. Il media Elo viene ricalcolato automaticamente."
           action={
             <Button variant="primary" onClick={() => setCreating(true)}>
               <Plus size={14} />
@@ -196,17 +188,13 @@ export function TeamsPanel(): JSX.Element {
           }
         />
 
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="mt-4">
           <Input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Cerca squadra o circolo…"
             className="max-w-sm"
           />
-          <div className="flex items-center gap-2">
-            <Badge>{teams.length} squadre</Badge>
-            {canReorder ? <Badge tone="emerald">Riordino attivo</Badge> : <Badge tone="amber">Ordine bloccato</Badge>}
-          </div>
         </div>
 
         <div className="mt-4 max-h-[62vh] overflow-auto rounded-xl border border-white/5">
@@ -214,7 +202,7 @@ export function TeamsPanel(): JSX.Element {
             <EmptyState
               icon={<Users size={28} />}
               title="Nessuna squadra"
-              body="Crea almeno due squadre, poi aggiungi i giocatori al roster dalla sezione Giocatori."
+              body="Crea almeno due squadre, poi aggiungi i giocatori dalla scheda Iscritti."
               action={
                 <Button variant="primary" onClick={() => setCreating(true)}>
                   <Plus size={14} />
@@ -230,8 +218,8 @@ export function TeamsPanel(): JSX.Element {
                   <th className="px-3 py-2.5">TPN</th>
                   <th className="px-3 py-2.5">Squadra</th>
                   <th className="px-3 py-2.5">Circolo</th>
-                  <th className="px-3 py-2.5">Roster</th>
-                  <th className="px-3 py-2.5">Media Elo</th>
+                  <th className="px-3 py-2.5">Formazione</th>
+                  <th className="px-3 py-2.5">Elo medio</th>
                   <th className="px-3 py-2.5">Stato</th>
                   <th className="px-3 py-2.5 text-right">Azioni</th>
                 </tr>
@@ -255,9 +243,6 @@ export function TeamsPanel(): JSX.Element {
                       <td className="numeric px-3 py-2.5 text-xs text-slate-300">{team.tpn}</td>
                       <td className="px-3 py-2.5">
                         <p className="text-xs font-medium text-slate-100">{team.name}</p>
-                        <p className="mt-0.5 text-[10px] text-slate-600">
-                          {team.averageEloCount} giocatori nel calcolo
-                        </p>
                       </td>
                       <td className="px-3 py-2.5 text-xs text-slate-400">{team.club ?? '—'}</td>
                       <td className="numeric px-3 py-2.5 text-xs text-slate-300">
@@ -302,22 +287,8 @@ export function TeamsPanel(): JSX.Element {
         </div>
       </Panel>
 
-      <Panel className="p-5">
-        <div className="flex items-start gap-3">
-          <Shield className="mt-0.5 shrink-0 text-sky-300" size={18} />
-          <p className="text-xs leading-5 text-slate-500">
-            Dopo la pubblicazione del Turno 1 il TPN delle squadre e l’ordine del roster sono
-            bloccati. Un trasferimento successivo richiede conferma esplicita, snapshot e audit.
-          </p>
-        </div>
-      </Panel>
-
       {creating ? (
-        <Modal
-          title="Nuova squadra"
-          description="Il TPN è progressivo e modificabile finché il torneo è in preparazione."
-          onClose={() => setCreating(false)}
-        >
+        <Modal title="Nuova squadra" onClose={() => setCreating(false)}>
           <TeamForm
             team={null}
             onClose={() => setCreating(false)}
@@ -329,7 +300,6 @@ export function TeamsPanel(): JSX.Element {
       {editing !== null ? (
         <Modal
           title={`Modifica ${editing.name}`}
-          description="Il media Elo viene ricalcolato dai primi giocatori attivi del roster."
           onClose={() => setEditing(null)}
         >
           <TeamForm

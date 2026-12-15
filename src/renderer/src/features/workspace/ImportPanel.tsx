@@ -7,7 +7,8 @@ import type {
   ImportMapping,
   ImportReport
 } from '@shared/domain'
-import { errorMessage, unwrap } from '../../lib/format'
+import { unwrap, UiError } from '../../lib/format'
+import { duplicateStrategyLabel, importRowMessage } from '../../lib/labels'
 import {
   Badge,
   Button,
@@ -17,6 +18,7 @@ import {
   SectionTitle,
   Select
 } from '../../components/ui'
+import { ErrorAlert } from '../../components/feedback'
 import { useWorkspace } from './workspaceContext'
 
 const FIELD_LABELS: Readonly<Record<ImportField, string>> = {
@@ -25,7 +27,7 @@ const FIELD_LABELS: Readonly<Record<ImportField, string>> = {
   teamName: 'Squadra',
   club: 'Circolo / società',
   tpn: 'TPN',
-  rosterOrder: 'Ordine roster',
+  rosterOrder: 'Ordine in formazione',
   titleCategory: 'Titolo',
   gender: 'Sesso',
   birthYear: 'Anno di nascita',
@@ -37,6 +39,7 @@ const FIELD_LABELS: Readonly<Record<ImportField, string>> = {
 }
 
 const FIELDS = Object.keys(FIELD_LABELS) as ImportField[]
+const STRATEGIES: readonly DuplicateStrategy[] = ['SKIP', 'UPDATE', 'CREATE']
 
 export function ImportPanel(): JSX.Element {
   const { snapshot, refresh, notify } = useWorkspace()
@@ -45,7 +48,7 @@ export function ImportPanel(): JSX.Element {
   const [strategy, setStrategy] = useState<DuplicateStrategy>('SKIP')
   const [report, setReport] = useState<ImportReport | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
   const teamMode = snapshot.tournament.mode === 'TEAM'
 
   const analyze = async (): Promise<void> => {
@@ -61,7 +64,7 @@ export function ImportPanel(): JSX.Element {
         setMapping(next.suggestedMapping)
       }
     } catch (analyzeError) {
-      setError(errorMessage(analyzeError))
+      setError(analyzeError)
     } finally {
       setBusy(false)
     }
@@ -73,12 +76,26 @@ export function ImportPanel(): JSX.Element {
     }
 
     if (mapping.firstName === null || mapping.lastName === null) {
-      setError('Mappa almeno Nome e Cognome prima di importare.')
+      setError(
+        new UiError(
+          'IMPORT_MAPPING_REQUIRED',
+          'firstName and lastName must be mapped',
+          undefined,
+          'Associa almeno Nome e Cognome.'
+        )
+      )
       return
     }
 
     if (teamMode && mapping.teamName === null) {
-      setError('Nei tornei a squadre è obbligatoria la mappatura della colonna Squadra.')
+      setError(
+        new UiError(
+          'IMPORT_TEAM_MAPPING_REQUIRED',
+          'teamName must be mapped',
+          undefined,
+          'Nei tornei a squadre associa anche la colonna Squadra.'
+        )
+      )
       return
     }
 
@@ -99,18 +116,22 @@ export function ImportPanel(): JSX.Element {
         `Import completato: ${result.imported} nuovi, ${result.updated} aggiornati, ${result.skipped} ignorati.`
       )
     } catch (commitError) {
-      setError(errorMessage(commitError))
+      setError(commitError)
     } finally {
       setBusy(false)
     }
+  }
+
+  const headerLabel = (header: string, index: number): string => {
+    const duplicates = analysis?.headers.filter((entry) => entry === header).length ?? 0
+    return duplicates > 1 ? `${header} (colonna ${index + 1})` : header
   }
 
   return (
     <div className="grid gap-5">
       <Panel className="p-6">
         <SectionTitle
-          title="Import iscritti da CSV o XLSX"
-          description="Il file viene letto solo come valori: nessuna macro o formula viene eseguita. L’import è transazionale e viene preceduto da uno snapshot."
+          title="Importa iscritti"
           action={
             <div className="flex items-center gap-2">
               <Button variant="primary" onClick={() => void analyze()} disabled={busy}>
@@ -131,8 +152,8 @@ export function ImportPanel(): JSX.Element {
           <div className="mt-5">
             <EmptyState
               icon={<FileSpreadsheet size={30} strokeWidth={1.5} />}
-              title="Nessun file analizzato"
-              body="Seleziona un CSV, XLSX o XLS. Vedrai header, anteprima, mappatura automatica delle colonne italiane/inglesi e report errori per riga."
+              title="Nessun file selezionato"
+              body="Scegli un file CSV, XLSX o XLS con gli iscritti."
               action={
                 <Button variant="primary" onClick={() => void analyze()} disabled={busy}>
                   <FileUp size={14} />
@@ -149,7 +170,7 @@ export function ImportPanel(): JSX.Element {
               {analysis.sheetName === null ? null : <Badge>{analysis.sheetName}</Badge>}
               <Badge>{analysis.totalRows} righe</Badge>
               {analysis.warnings.length === 0 ? null : (
-                <Badge tone="amber">{analysis.warnings.length} avvisi file</Badge>
+                <Badge tone="amber">{analysis.warnings.length} avvisi</Badge>
               )}
             </div>
 
@@ -163,10 +184,7 @@ export function ImportPanel(): JSX.Element {
 
             <div className="grid gap-4 lg:grid-cols-2">
               <div>
-                <h3 className="text-sm font-semibold text-slate-100">Mappatura colonne</h3>
-                <p className="mt-1 text-xs text-slate-500">
-                  Le colonne sono indicizzate da 0. “—” significa non importare il campo.
-                </p>
+                <h3 className="text-sm font-semibold text-slate-100">Associazione colonne</h3>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   {FIELDS.map((field) => {
                     if (field === 'teamName' && !teamMode) {
@@ -196,10 +214,10 @@ export function ImportPanel(): JSX.Element {
                             })
                           }}
                         >
-                          <option value="">—</option>
+                          <option value="">Non importare</option>
                           {analysis.headers.map((header, index) => (
                             <option key={`${header}-${index}`} value={index}>
-                              {index}: {header}
+                              {headerLabel(header, index)}
                             </option>
                           ))}
                         </Select>
@@ -213,7 +231,7 @@ export function ImportPanel(): JSX.Element {
                 <h3 className="text-sm font-semibold text-slate-100">Anteprima</h3>
                 <div className="mt-4 max-h-80 overflow-auto rounded-xl border border-white/5">
                   <table className="w-full min-w-[600px] border-collapse text-left text-[11px]">
-                    <thead className="sticky top-0 bg-surface-900/95 text-[9px] uppercase tracking-[0.1em] text-slate-500">
+                    <thead className="sticky top-0 bg-surface-900/95 text-[10px] uppercase tracking-[0.1em] text-slate-500">
                       <tr>
                         {analysis.headers.map((header, index) => (
                           <th key={`${header}-${index}`} className="px-2.5 py-2">
@@ -239,39 +257,31 @@ export function ImportPanel(): JSX.Element {
             </div>
 
             <div className="grid gap-4 rounded-2xl border border-white/5 bg-surface-950/40 p-4 sm:grid-cols-[1fr_auto] sm:items-end">
-              <Field
-                label="Strategia duplicati"
-                hint="SKIP ignora, UPDATE aggiorna il record esistente, CREATE inserisce una nuova riga."
-              >
+              <Field label="Giocatori già presenti">
                 <Select
                   value={strategy}
                   onChange={(event) => setStrategy(event.target.value as DuplicateStrategy)}
                 >
-                  <option value="SKIP">Skip — ignora i duplicati</option>
-                  <option value="UPDATE">Update — aggiorna i duplicati</option>
-                  <option value="CREATE">Create — crea sempre</option>
+                  {STRATEGIES.map((entry) => (
+                    <option key={entry} value={entry}>
+                      {duplicateStrategyLabel(entry)}
+                    </option>
+                  ))}
                 </Select>
               </Field>
               <Button variant="primary" onClick={() => void commit()} disabled={busy}>
-                {busy ? 'Importazione…' : 'Importa in modo transazionale'}
+                {busy ? 'Importazione…' : 'Importa iscritti'}
               </Button>
             </div>
           </div>
         )}
 
-        {error === null ? null : (
-          <p role="alert" className="mt-4 rounded-xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-xs leading-5 text-rose-200">
-            {error}
-          </p>
-        )}
+        {error === null ? null : <ErrorAlert error={error} className="mt-4" />}
       </Panel>
 
       {report === null ? null : (
         <Panel className="p-6">
-          <SectionTitle
-            title="Report import"
-            description="I conteggi riflettono l’unico commit applicato. Gli errori per riga sono rimasti fuori dalla transazione."
-          />
+          <SectionTitle title="Risultato importazione" />
           <div className="mt-4 grid gap-3 sm:grid-cols-4">
             {[
               ['Importati', report.imported],
@@ -291,7 +301,7 @@ export function ImportPanel(): JSX.Element {
 
           {report.errors.length === 0 ? (
             <p className="mt-4 rounded-xl border border-emerald-400/20 bg-emerald-400/10 px-4 py-3 text-xs text-emerald-200">
-              Nessun errore di riga.
+              Nessun errore.
             </p>
           ) : (
             <div className="mt-4 rounded-xl border border-amber-400/20 bg-amber-400/10 p-4">
@@ -302,7 +312,7 @@ export function ImportPanel(): JSX.Element {
               <ul className="mt-3 grid max-h-56 gap-1 overflow-auto text-[11px] leading-5 text-amber-100/80">
                 {report.errors.map((rowError) => (
                   <li key={`${rowError.rowNumber}-${rowError.message}`}>
-                    Riga {rowError.rowNumber}: {rowError.message}
+                    Riga {rowError.rowNumber}: {importRowMessage(rowError.message)}
                   </li>
                 ))}
               </ul>

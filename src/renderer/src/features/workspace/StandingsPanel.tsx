@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react'
 import type { RoundStandingsView } from '@shared/domain'
 import { unwrap } from '../../lib/format'
 import { Panel } from '../../components/ui'
+import { ErrorAlert } from '../../components/feedback'
 import { useWorkspace } from './workspaceContext'
 import { StandingsTable } from './StandingsTable'
 
 export function StandingsPanel(): JSX.Element {
   const { snapshot } = useWorkspace()
   const [standings, setStandings] = useState<RoundStandingsView | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<unknown>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -22,7 +23,7 @@ export function StandingsPanel(): JSX.Element {
         }
       } catch (loadError) {
         if (!cancelled) {
-          setError(loadError instanceof Error ? loadError.message : 'Errore sconosciuto')
+          setError(loadError)
         }
       }
     })()
@@ -34,23 +35,9 @@ export function StandingsPanel(): JSX.Element {
 
   return (
     <Panel className="p-5">
-      <h2 className="text-base font-semibold tracking-tight text-white">
-        Classifica generale
-      </h2>
-      <p className="mt-1 max-w-3xl text-xs leading-5 text-slate-500">
-        Ogni valore è ricalcolato da zero dai risultati sorgente, fino all’ultimo turno
-        pubblicato o completato. Non esistono cache autorevoli: una correzione storica
-        aggiorna immediatamente tutte le posizioni.
-      </p>
+      <h2 className="text-base font-semibold tracking-tight text-white">Classifica</h2>
 
-      {error === null ? null : (
-        <p
-          role="alert"
-          className="mt-4 rounded-xl border border-rose-400/20 bg-rose-400/10 px-4 py-3 text-xs text-rose-200"
-        >
-          {error}
-        </p>
-      )}
+      <ErrorAlert error={error} className="mt-4" />
 
       <div className="mt-4">
         <StandingsTable standings={standings} />
