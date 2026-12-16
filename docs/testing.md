@@ -165,13 +165,17 @@ path is used.
   order, average Elo from first B active players, transfer confirmation/snapshot, TPN lock,
   game-history deletion block, team deletion block.
 - `backupPortability.test.ts`: online backup/list/quick_check, manual rotation limited to app
-  files, restore, DB export/import, JSON export/import and malformed JSON rejection.
+  files, safe deletion of one app backup and its own sidecars while the active database stays
+  intact/reopenable and other backups remain, rejection of traversal/foreign names/missing
+  backups without side effects, restore, DB export/import, JSON export/import and malformed
+  JSON rejection.
 - `import.test.ts`: Italian and English CSV headers, XLSX values, invalid rows, SKIP/UPDATE/
   CREATE duplicate strategies, all-invalid no-op.
 - `trustedSenders.test.ts` and `ipcValidation.test.ts`: ADMIN/PROJECTOR/PRINT roles, DTO
   checks, tie-break validation and plain-file-name restrictions. The IPC role guard also proves
   `preferences:removeRecent` is `FORBIDDEN` for `PROJECTOR` and untrusted windows while ADMIN
-  reaches the no-op service result.
+  reaches the no-op service result, and that `backup:delete` is `FORBIDDEN` for
+  `PROJECTOR`/untrusted senders while ADMIN reaches the open-tournament requirement.
 - All integration tests create their databases under `os.tmpdir()` and remove them afterwards;
   nothing is written inside the repository.
 

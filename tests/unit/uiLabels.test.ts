@@ -143,5 +143,7 @@ describe('warning and error presentation', () => {
     expect(friendlyErrorCode('INTERNAL_ERROR')).toBe(
       'Operazione non riuscita. Riprova.'
     )
+    expect(friendlyErrorCode('BACKUP_NOT_FOUND')).toBe('Copia di sicurezza non trovata.')
+    expect(friendlyErrorCode('INVALID_BACKUP_NAME')).toBe('Copia di sicurezza non valida.')
   })
 })

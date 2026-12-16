@@ -13,6 +13,7 @@ import type {
   BackupFile,
   BoardResultInput,
   CreateBackupInput,
+  DeleteBackupResult,
   GenerateRoundInput,
   ImportAnalysis,
   ImportCommitRequest,
@@ -141,7 +142,9 @@ const api: ArbiterDeskApi = {
       invoke<BackupFile>(IPC_CHANNELS.backupCreate, input),
     list: () => invoke<readonly BackupFile[]>(IPC_CHANNELS.backupList),
     restore: (fileName: string) =>
-      invoke<TournamentSnapshot>(IPC_CHANNELS.backupRestore, fileName)
+      invoke<TournamentSnapshot>(IPC_CHANNELS.backupRestore, fileName),
+    delete: (fileName: string) =>
+      invoke<DeleteBackupResult>(IPC_CHANNELS.backupDelete, fileName)
   },
   files: {
     exportDatabase: () => invoke<ExportResult | null>(IPC_CHANNELS.exportDatabase),

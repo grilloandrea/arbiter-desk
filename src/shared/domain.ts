@@ -299,6 +299,11 @@ export interface CreateBackupInput {
   readonly roundNumber?: number
 }
 
+export interface DeleteBackupResult {
+  readonly fileName: string
+  readonly deleted: boolean
+}
+
 export type TournamentUpdateScope =
   | 'TOURNAMENT'
   | 'SETTINGS'

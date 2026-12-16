@@ -177,6 +177,101 @@ describe('backup, restore and portability', () => {
     }
   })
 
+  it('deletes only the selected backup and its sidecars, keeping the active database intact', async () => {
+    const workspace = createTempWorkspace()
+
+    try {
+      await workspace.tournaments.create(
+        tournamentSettings({ name: 'Eliminazione copie' }),
+        workspace.databasePath
+      )
+      await workspace.players.create(playerDraft('Mario', 'Rossi', { tpn: 1 }))
+      const selected = await workspace.tournaments.createBackup({ reason: 'MANUAL' })
+      const kept = await workspace.tournaments.createBackup({ reason: 'MASS_IMPORT' })
+      const directory = backupsDirectory(workspace.databasePath)
+      const selectedPath = join(directory, selected.fileName)
+      const keptPath = join(directory, kept.fileName)
+      writeFileSync(`${selectedPath}-wal`, 'selected wal', 'utf8')
+      writeFileSync(`${selectedPath}-shm`, 'selected shm', 'utf8')
+      writeFileSync(`${keptPath}-wal`, 'kept wal', 'utf8')
+      const eventsBefore = workspace.events.length
+
+      const result = await workspace.tournaments.deleteBackup(selected.fileName)
+
+      expect(result).toEqual({ fileName: selected.fileName, deleted: true })
+      expect(existsSync(selectedPath)).toBe(false)
+      expect(existsSync(`${selectedPath}-wal`)).toBe(false)
+      expect(existsSync(`${selectedPath}-shm`)).toBe(false)
+      expect(existsSync(keptPath)).toBe(true)
+      expect(existsSync(`${keptPath}-wal`)).toBe(true)
+      expect(existsSync(workspace.databasePath)).toBe(true)
+      expect((await workspace.tournaments.listBackups()).map((backup) => backup.fileName)).toEqual([
+        kept.fileName
+      ])
+      expect(workspace.events.slice(eventsBefore)).toMatchObject([
+        { scope: 'BACKUP', reason: 'BACKUP_DELETED' }
+      ])
+
+      const recentId = workspace.preferences
+        .get()
+        .recentTournaments.find((recent) => recent.name === 'Eliminazione copie')?.id as string
+      await workspace.tournaments.close()
+      const reopened = await workspace.tournaments.openRecent(recentId)
+      expect(reopened.players).toHaveLength(1)
+      expect(reopened.players[0]).toMatchObject({ firstName: 'Mario', lastName: 'Rossi' })
+      expect(verifyDatabaseCandidate(workspace.databasePath).tournamentId).toBe(
+        reopened.tournament.id
+      )
+    } finally {
+      workspace.cleanup()
+    }
+  })
+
+  it('rejects traversal, foreign names and missing backups without side effects', async () => {
+    const workspace = createTempWorkspace()
+
+    try {
+      await expect(
+        workspace.tournaments.deleteBackup('arbiterdesk-mancante.db')
+      ).rejects.toMatchObject({ code: 'NO_TOURNAMENT' })
+
+      await workspace.tournaments.create(
+        tournamentSettings({ name: 'Protezione copie' }),
+        workspace.databasePath
+      )
+      const backup = await workspace.tournaments.createBackup({ reason: 'MANUAL' })
+      const directory = backupsDirectory(workspace.databasePath)
+      const unrelated = join(directory, 'documento-personale.db')
+      const nonDatabase = join(directory, 'arbiterdesk-nota.txt')
+      writeFileSync(unrelated, 'do not delete', 'utf8')
+      writeFileSync(nonDatabase, 'do not delete', 'utf8')
+      const before = readdirSync(directory).sort()
+      const eventsBefore = workspace.events.length
+
+      for (const name of ['../torneo.db', '..\\torneo.db', 'documento-personale.db']) {
+        await expect(workspace.tournaments.deleteBackup(name)).rejects.toMatchObject({
+          code: 'INVALID_BACKUP_NAME'
+        })
+      }
+
+      await expect(
+        workspace.tournaments.deleteBackup('arbiterdesk-nota.txt')
+      ).rejects.toMatchObject({ code: 'INVALID_BACKUP_NAME' })
+      await expect(
+        workspace.tournaments.deleteBackup('arbiterdesk-mancante.db')
+      ).rejects.toMatchObject({ code: 'BACKUP_NOT_FOUND' })
+
+      expect(existsSync(unrelated)).toBe(true)
+      expect(existsSync(nonDatabase)).toBe(true)
+      expect(existsSync(workspace.databasePath)).toBe(true)
+      expect(existsSync(join(directory, backup.fileName))).toBe(true)
+      expect(readdirSync(directory).sort()).toEqual(before)
+      expect(workspace.events).toHaveLength(eventsBefore)
+    } finally {
+      workspace.cleanup()
+    }
+  })
+
   it('imports a live WAL-backed database through the online backup API', async () => {
     const source = createTempWorkspace()
     const target = createTempWorkspace()

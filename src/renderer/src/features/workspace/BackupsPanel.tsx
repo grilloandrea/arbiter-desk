@@ -1,4 +1,4 @@
-import { Archive, Database, Download, FileJson, HardDriveDownload, RefreshCw, Upload } from 'lucide-react'
+import { Archive, Database, Download, FileJson, HardDriveDownload, RefreshCw, Trash2, Upload } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { BackupFile } from '@shared/domain'
 import { formatBytes, formatDate, unwrap } from '../../lib/format'
@@ -61,6 +61,17 @@ export function BackupsPanel(): JSX.Element {
     await run(async () => {
       unwrap(await window.arbiterDesk.backups.restore(backup.fileName))
       notify('Copia ripristinata.')
+    })
+  }
+
+  const deleteBackup = async (backup: BackupFile): Promise<void> => {
+    if (!window.confirm('Eliminare questa copia? Il torneo attuale non cambia.')) {
+      return
+    }
+
+    await run(async () => {
+      unwrap(await window.arbiterDesk.backups.delete(backup.fileName))
+      notify('Copia di sicurezza eliminata.')
     })
   }
 
@@ -172,6 +183,14 @@ export function BackupsPanel(): JSX.Element {
                   </div>
                   <Button variant="secondary" onClick={() => void restore(backup)} disabled={busy}>
                     Ripristina
+                  </Button>
+                  <Button
+                    variant="danger"
+                    onClick={() => void deleteBackup(backup)}
+                    disabled={busy}
+                  >
+                    <Trash2 size={14} />
+                    Elimina
                   </Button>
                 </div>
               ))}

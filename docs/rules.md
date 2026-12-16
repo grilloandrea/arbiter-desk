@@ -758,3 +758,20 @@ message. They are visible in the UI, can be acknowledged, and never block public
 - `CUSTOM_WEIGHTED_SWISS_V1` is inspired by C.04.1, not certified Dutch C.04.3;
   `SIMPLIFIED_C07_V1` implements BH-C1/BH/SB/EMGSB/GP/DE/WIN/BWG with custom unplayed/WIN
   rules, not complete C.07 2026. No FIDE/FSI certification is claimed.
+
+## 17. Backup deletion and recent-list rules (CRUD audit)
+
+- Backups remain ordinary `arbiterdesk-*.db` files inside the tournament's `backups/`
+  directory. Manual deletion is an explicit administrator action and never changes the active
+  tournament database, its revision, its results or its snapshots.
+- Before deleting, Main validates the plain file name (no paths/separators), enforces the
+  `arbiterdesk-*.db` prefix/suffix, resolves it strictly inside `backups/`, requires an existing
+  regular file, and refuses any path equal to the active database. Traversal, foreign files,
+  directories and missing files are rejected without deleting anything and without broadcasting.
+- Only the selected backup and its own `-wal`/`-shm` sidecars are removed. Other backups and
+  unrelated files in `backups/` are untouched.
+- `tournament:updated` with scope `BACKUP` and reason `BACKUP_DELETED` is emitted only after the
+  deletion succeeds; a failed attempt emits no event. The projector ignores `BACKUP` events.
+- Removing an entry from the recent-tournaments list is a preferences-only operation: it
+  atomically rewrites `preferences.json`, preserves other entries and last directories, and
+  never opens, renames or deletes the tournament file. It remains available for missing files.

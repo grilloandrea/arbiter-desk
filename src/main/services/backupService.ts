@@ -12,7 +12,8 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import type { SqliteDatabase } from '../db/connection'
-import type { BackupFile, BackupReason } from '../../shared/domain'
+import { AppError } from '../errors'
+import type { BackupFile, BackupReason, DeleteBackupResult } from '../../shared/domain'
 
 const BACKUP_PREFIX = 'arbiterdesk-'
 const BACKUP_PATTERN = /^arbiterdesk-.+\.db$/i
@@ -184,21 +185,45 @@ export function listBackups(databaseFilePath: string): BackupFile[] {
 
 export function resolveBackupPath(databaseFilePath: string, fileName: string): string {
   if (!isAppBackupName(fileName)) {
-    throw new Error('Invalid backup file name')
+    throw new AppError('INVALID_BACKUP_NAME', 'Invalid backup file name')
   }
 
   const path = resolve(backupsDirectory(databaseFilePath), fileName)
   const expectedDirectory = resolve(backupsDirectory(databaseFilePath))
 
   if (dirname(path) !== expectedDirectory) {
-    throw new Error('Backup path escapes the backups directory')
+    throw new AppError('INVALID_BACKUP_NAME', 'Backup path escapes the backups directory')
   }
 
-  if (!existsSync(path)) {
-    throw new Error(`Backup not found: ${fileName}`)
+  if (!existsSync(path) || !statSync(path).isFile()) {
+    throw new AppError('BACKUP_NOT_FOUND', `Backup not found: ${fileName}`)
   }
 
   return path
+}
+
+/**
+ * Deletes only the selected app-generated backup in the tournament's backups
+ * directory, together with its own WAL/SHM sidecars. The active database and
+ * every other file are never touched.
+ */
+export function deleteBackupFile(
+  databaseFilePath: string,
+  fileName: string
+): DeleteBackupResult {
+  const path = resolveBackupPath(databaseFilePath, fileName)
+
+  if (resolve(path) === resolve(databaseFilePath)) {
+    throw new AppError(
+      'INVALID_BACKUP_NAME',
+      'Refusing to delete the active tournament database'
+    )
+  }
+
+  unlinkSync(path)
+  removeSidecars(path)
+
+  return { fileName, deleted: true }
 }
 
 /**

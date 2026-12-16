@@ -126,6 +126,30 @@ describe('IPC window role enforcement', () => {
     )
     expect(adminRemoveRecent).toEqual({ ok: true, data: { removed: false } })
 
+    const projectorDeleteBackup = await invoke(
+      IPC_CHANNELS.backupDelete,
+      projector,
+      'arbiterdesk-demo.db'
+    )
+    expect(projectorDeleteBackup.ok).toBe(false)
+    expect(projectorDeleteBackup.error.code).toBe('FORBIDDEN')
+
+    const untrustedDeleteBackup = await invoke(
+      IPC_CHANNELS.backupDelete,
+      untrusted,
+      'arbiterdesk-demo.db'
+    )
+    expect(untrustedDeleteBackup.ok).toBe(false)
+    expect(untrustedDeleteBackup.error.code).toBe('FORBIDDEN')
+
+    const adminDeleteBackup = await invoke(
+      IPC_CHANNELS.backupDelete,
+      admin,
+      'arbiterdesk-demo.db'
+    )
+    expect(adminDeleteBackup.ok).toBe(false)
+    expect(adminDeleteBackup.error.code).toBe('NO_TOURNAMENT')
+
     const projectorOpen = await invoke(IPC_CHANNELS.projectorOpen, projector)
     expect(projectorOpen.ok).toBe(false)
     expect(projectorOpen.error.code).toBe('FORBIDDEN')

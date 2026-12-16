@@ -279,6 +279,8 @@ const FRIENDLY_ERRORS: Readonly<Record<string, string>> = {
   RECENT_NOT_FOUND: 'Torneo recente non disponibile.',
   FILE_NOT_FOUND: 'File del torneo non trovato.',
   INVALID_DATABASE: 'Il file selezionato non è un torneo valido.',
+  BACKUP_NOT_FOUND: 'Copia di sicurezza non trovata.',
+  INVALID_BACKUP_NAME: 'Copia di sicurezza non valida.',
   NO_CHANGE: 'Nessuna modifica da applicare.',
   INVALID_STATUS_TRANSITION: 'Passaggio di stato non consentito.',
   NOT_ENOUGH_PARTICIPANTS: 'Servono almeno due partecipanti per attivare il torneo.',

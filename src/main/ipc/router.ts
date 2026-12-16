@@ -417,6 +417,13 @@ export function registerIpcRouter(
     })
   )
 
+  ipcMain.handle(IPC_CHANNELS.backupDelete, (event, fileNameValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return tournaments.deleteBackup(validateFileName(fileNameValue))
+    })
+  )
+
   ipcMain.handle(IPC_CHANNELS.exportDatabase, (event) =>
     respond(async () => {
       admin(event.sender)

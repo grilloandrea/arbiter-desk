@@ -9,6 +9,7 @@ import type {
   BackupFile,
   BoardResultInput,
   CreateBackupInput,
+  DeleteBackupResult,
   GenerateRoundInput,
   ImportAnalysis,
   ImportCommitRequest,
@@ -88,6 +89,7 @@ export const IPC_CHANNELS = {
   backupCreate: 'backup:create',
   backupList: 'backup:list',
   backupRestore: 'backup:restore',
+  backupDelete: 'backup:delete',
   exportDatabase: 'files:exportDatabase',
   importDatabase: 'files:importDatabase',
   exportJson: 'files:exportJson',
@@ -241,6 +243,9 @@ export interface ArbiterDeskApi {
     readonly restore: (
       fileName: string
     ) => Promise<IpcResponse<TournamentSnapshot>>
+    readonly delete: (
+      fileName: string
+    ) => Promise<IpcResponse<DeleteBackupResult>>
   }
   readonly files: {
     readonly exportDatabase: () => Promise<IpcResponse<ExportResult | null>>

@@ -61,6 +61,7 @@
 | `backup:create` | invoke | admin | `CreateBackupInput` | `IpcResponse<BackupFile>` |
 | `backup:list` | invoke | trusted | — | `IpcResponse<BackupFile[]>` |
 | `backup:restore` | invoke | admin | `fileName` | `IpcResponse<TournamentSnapshot>` |
+| `backup:delete` | invoke | admin | `fileName` | `IpcResponse<DeleteBackupResult>` |
 | `files:exportDatabase` | invoke | admin | — (native dialog) | `IpcResponse<ExportResult \| null>` |
 | `files:importDatabase` | invoke | admin | — (native dialogs) | `IpcResponse<TournamentSnapshot \| null>` |
 | `files:exportJson` | invoke | admin | — (native dialog) | `IpcResponse<ExportResult \| null>` |
@@ -274,6 +275,11 @@ Validation and domain errors carry stable codes such as `INVALID_INPUT`, `DUPLIC
   file and preserves all other entries and last-directory preferences.
 - `backup:restore` accepts a plain backup file name, validates the strict
   `arbiterdesk-*.db` pattern and resolves it inside the tournament `backups/` directory.
+- `backup:delete` uses the same plain-name validation and strict backups-directory resolution.
+  It deletes only the selected app-generated backup file and its own `-wal`/`-shm` sidecars,
+  never the active database or unrelated files. Rejections return `INVALID_BACKUP_NAME` or
+  `BACKUP_NOT_FOUND` without a broadcast; only a successful deletion emits
+  `tournament:updated` with scope `BACKUP` and reason `BACKUP_DELETED`.
 
 ## 7. Single-writer mutation
 

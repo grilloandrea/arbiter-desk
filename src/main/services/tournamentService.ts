@@ -5,6 +5,7 @@ import Database from 'better-sqlite3'
 import type {
   BackupFile,
   CreateBackupInput,
+  DeleteBackupResult,
   TournamentRecord,
   TournamentSettingsInput,
   TournamentSnapshot,
@@ -21,6 +22,7 @@ import { recalculateAllTeamAverages } from '../db/repositories/teamRepository'
 import { AppError } from '../errors'
 import {
   copyDatabaseCandidate,
+  deleteBackupFile,
   listBackups as listBackupFiles,
   replaceDatabaseFile,
   resolveBackupPath,
@@ -349,6 +351,28 @@ export class TournamentService {
     this.preferences.recordOpen(restored.tournament, currentPath)
     this.emit(restored.tournament.id, outcome.revision, 'RESTORE', 'BACKUP_RESTORED')
     return (await this.session.getSnapshot()) as TournamentSnapshot
+  }
+
+  async deleteBackup(fileName: string): Promise<DeleteBackupResult> {
+    const currentPath = this.session.filePath
+
+    if (currentPath === null) {
+      throw new AppError('NO_TOURNAMENT', 'No tournament is open')
+    }
+
+    const outcome = await this.session.read((database) => {
+      const tournament = getTournament(database)
+      const result = deleteBackupFile(currentPath, fileName)
+      return { tournament, result }
+    })
+
+    this.emit(
+      outcome.tournament.id,
+      outcome.tournament.revision,
+      'BACKUP',
+      'BACKUP_DELETED'
+    )
+    return outcome.result
   }
 
   async exportDatabase(destinationPath: string): Promise<string> {

@@ -978,6 +978,35 @@ Only mark a step complete after its verification commands pass.
 - Still pending from the CRUD plan: backup deletion, activity log, full draft pairing editor,
   end-to-end packaged smoke for those flows.
 
+### CRUD audit — Step 2: safe backup deletion
+
+- Added `deleteBackupFile` in `backupService.ts`: it resolves the target through
+  `resolveBackupPath` (strict `arbiterdesk-*.db` name, backups-directory containment, existing
+  regular file), refuses the active database, unlinks only the selected backup and removes only
+  its own `-wal`/`-shm` sidecars. Invalid names return `INVALID_BACKUP_NAME`; missing files
+  return `BACKUP_NOT_FOUND`.
+- Added `TournamentService.deleteBackup(fileName)` returning typed `DeleteBackupResult`. It
+  requires an open tournament, performs deletion inside a serialised session read, and emits
+  `tournament:updated` with scope `BACKUP` and reason `BACKUP_DELETED` only after the deletion
+  succeeds. It does not change the active database or increment its revision.
+- Added ADMIN-only `backup:delete` channel (with `validateFileName`) and typed
+  `backups.delete(fileName)` in the preload bridge.
+- Backups panel: **Elimina** next to **Ripristina**, confirmation “Eliminare questa copia? Il
+  torneo attuale non cambia.”, disabled controls while busy, list reload and short Italian
+  notices. Added friendly Italian errors for `BACKUP_NOT_FOUND` / `INVALID_BACKUP_NAME`.
+- Tests: `backupPortability.test.ts` covers deletion of one temporary backup, preservation of
+  the open database (reopened and verified after deletion), remaining backups, sidecar removal,
+  directory traversal/foreign-name/missing-file rejection without side effects, and no broadcast
+  on failure; `ipcRoleGuard.test.ts` rejects `PROJECTOR`/untrusted callers with `FORBIDDEN` and
+  verifies the ADMIN route reaches `NO_TOURNAMENT` when no tournament is open;
+  `uiLabels.test.ts` covers the new Italian error labels.
+- Verification (actual): `npm run typecheck` passed; `npm test` passed with 32 files / 237
+  tests; `npm run build` passed; `npm run smoke:main` passed (pragmas and round trip);
+  `npm run smoke:rounds` passed (18 tests). `docs/ipc.md`, `docs/rules.md`, `docs/testing.md`
+  and `AGENTS.md` updated.
+- Still pending from the CRUD plan: activity log, full draft pairing editor, end-to-end
+  packaged smoke for those flows.
+
 ## 12. Build workflow (every step 2-7)
 
 1. Read `AGENTS.md` and the relevant docs.
