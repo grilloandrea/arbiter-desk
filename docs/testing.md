@@ -310,6 +310,19 @@ path is used.
   `release/ArbiterDesk-Portable-0.1.0-x64.exe`; electron-builder output, `release/` and `out/`
   stay ignored by Git.
 
+### Draft pairing editor tests (CRUD audit)
+
+- `tests/unit/draftPairings.test.ts` (pure renderer helper, no Electron import): row
+  normalization preserves table numbers, bye types and untouched rows; bye rows stay
+  single-sided; missing match selections and missing bye participants are rejected with Italian
+  messages; self-pairing is rejected; duplicates across tables and between matches/byes in both
+  orders are rejected; a valid two-table swap passes and preserves the bye; eligible options
+  exclude inactive, withdrawn, paused and future-entry participants, requested-bye options use
+  paused participants, and labels show TPN + name without UUIDs.
+- Round-manager integration tests continue to cover backend structural validation, manual
+  rematches as warnings, colour inversion, snapshots and revision guards; the packaged
+  end-to-end UI flow for this modal is verified in the final CRUD smoke step.
+
 ## 5. Smoke test guarantee
 
 `npm run smoke:main` must:

@@ -1041,6 +1041,40 @@ Only mark a step complete after its verification commands pass.
 - Still pending from the CRUD plan: full draft pairing editor and end-to-end packaged smoke
   for these flows.
 
+### CRUD audit — Step 4: full draft pairing editor
+
+- Added the pure renderer helper `src/renderer/src/lib/draftPairings.ts` with
+  `DraftPairingRow`, `normalizeDraftRows`, `draftRowsFromMatches`,
+  `updateDraftRowSelection`, `validateDraftRows`, `eligibleDraftParticipants` and
+  `draftParticipantLabel`. It preserves table numbers and bye types, never adds/removes tables
+  or converts match/bye rows, sorts by table deterministically, formats options as
+  `TPN · name` and never exposes UUIDs.
+- Local validation blocks, with Italian messages: missing match selection, missing bye
+  participant, self-pairing, duplicate participant across tables and duplicate between match
+  and bye. Rematches and colour issues are intentionally not local blockers; they remain
+  warnings produced after saving.
+- Eligible options include active, non-withdrawn participants with `entryRound <= roundNumber`
+  and not paused for that round. A `REQUESTED_BYE` row is the required exception: only
+  participants paused for that round are offered because the backend rejects any other shape.
+- Added **Modifica abbinamenti** to the Round Manager header, visible only for a `DRAFT` round
+  in an `ACTIVE` tournament. `PairingEditorModal` edits the entire draft locally (normal matches:
+  Bianco/Casa and Nero/Ospite selects; bye rows: one participant select), keeps local changes on
+  error, blocks modal closing while submitting, and submits every row via the existing
+  `rounds.savePairings` channel. On success it closes, refreshes and reloads the round
+  (warnings/standings updated); on failure it keeps edits and shows the Italian message.
+- Existing drag-and-drop table swaps, match colour inversion, lineups, snapshots, revision
+  guard, audit and service logic are unchanged; no new IPC channel or `src/core` change.
+- Tests added in `tests/unit/draftPairings.test.ts`: preserved untouched rows, immutable table
+  number/bye type, single-sided bye normalization, missing selections, missing bye participant,
+  self-pairing, duplicates across tables, duplicate match/bye in both orders, valid two-table
+  swap, eligibility filtering (active/withdrawn/paused/entry round), requested-bye paused
+  options and UUID-free `TPN · name` labels.
+- Verification (actual): `npm run typecheck` passed; `npm test` passed with 34 files / 249
+  tests; `npm run build` passed; `npm run smoke:main` passed (pragmas and round trip);
+  `npm run smoke:rounds` passed (18 tests). `docs/rules.md`, `docs/architecture.md`,
+  `docs/testing.md`, `README.md` and `AGENTS.md` updated.
+- Still pending: end-to-end packaged UI verification, screenshots and release rebuild.
+
 ## 12. Build workflow (every step 2-7)
 
 1. Read `AGENTS.md` and the relevant docs.

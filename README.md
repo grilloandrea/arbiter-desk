@@ -38,6 +38,9 @@ single network request.
   accumulation. Virtual opponents for byes/forfeits and full recalculation after corrections.
 - Keyboard result entry (`1`, `2`/`=`, `0`, `F`), focus advance, editable drafts, persistent
   warnings with acknowledgement and stale-pairing detection via canonical input hashes.
+- Full draft pairing editor: edit both sides of every match or the participant on a bye with
+  `TPN · name` options, local structural checks and whole-draft save; table numbers and bye
+  types stay fixed while rematches and colour issues remain non-blocking warnings.
 - Verified snapshots before generation, regeneration, imports, restores and retroactive edits.
 
 ### Projector and PDF documents

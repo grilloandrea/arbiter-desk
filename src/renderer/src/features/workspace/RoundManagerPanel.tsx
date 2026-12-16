@@ -9,6 +9,7 @@ import {
   Hand,
   ListOrdered,
   Pause,
+  Pencil,
   Play,
   RefreshCw,
   ShieldAlert,
@@ -19,6 +20,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AvailabilityInput,
+  DraftPairingInput,
   GameResult,
   PlayerRecord,
   RoundDetailView,
@@ -26,9 +28,18 @@ import type {
   RoundManagerState,
   RoundMatchView,
   RoundOverview,
+  RoundParticipantView,
   RoundWarningView
 } from '@shared/domain'
-import { errorMessage, formatDate, unwrap } from '../../lib/format'
+import { errorMessage, formatDate, unwrap, UiError } from '../../lib/format'
+import {
+  draftParticipantLabel,
+  draftRowsFromMatches,
+  eligibleDraftParticipants,
+  updateDraftRowSelection,
+  validateDraftRows,
+  type DraftPairingRow
+} from '../../lib/draftPairings'
 import {
   byeTypeLabel,
   cacheWarningMessage,
@@ -58,6 +69,10 @@ interface FocusItem {
   readonly pending: boolean
   readonly vacancy: boolean
 }
+
+type PairingSaveOutcome =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: unknown }
 
 function isTextTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -292,6 +307,7 @@ export function RoundManagerPanel(): JSX.Element {
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const [forfeitItem, setForfeitItem] = useState<FocusItem | null>(null)
   const [lineupMatch, setLineupMatch] = useState<RoundMatchView | null>(null)
+  const [pairingEditorOpen, setPairingEditorOpen] = useState(false)
   const [availabilityOpen, setAvailabilityOpen] = useState(false)
   const [matchForfeit, setMatchForfeit] = useState<RoundMatchView | null>(null)
   const focusRefs = useRef(new Map<string, HTMLElement>())
@@ -486,6 +502,7 @@ export function RoundManagerPanel(): JSX.Element {
         isTextTarget(event.target) ||
         forfeitItem !== null ||
         lineupMatch !== null ||
+        pairingEditorOpen ||
         availabilityOpen ||
         matchForfeit !== null ||
         busy !== null
@@ -561,6 +578,7 @@ export function RoundManagerPanel(): JSX.Element {
     focusKey,
     forfeitItem,
     lineupMatch,
+    pairingEditorOpen,
     matchForfeit
   ])
 
@@ -666,6 +684,51 @@ export function RoundManagerPanel(): JSX.Element {
         pairings: swapped
       })
     )
+  }
+
+  const saveEditedPairings = async (
+    roundNumber: number,
+    pairings: readonly DraftPairingInput[]
+  ): Promise<PairingSaveOutcome> => {
+    if (savingRef.current) {
+      return {
+        ok: false,
+        error: new UiError(
+          'INVALID_INPUT',
+          'Another operation is already in progress',
+          undefined,
+          'Operazione già in corso. Attendi e riprova.'
+        )
+      }
+    }
+
+    savingRef.current = true
+    setBusy('pairingsEditor')
+    setError(null)
+
+    try {
+      unwrap(await window.arbiterDesk.rounds.savePairings({ roundNumber, pairings }))
+      await refresh()
+      setSelectedRound(roundNumber)
+      await load(roundNumber)
+      return { ok: true }
+    } catch (actionError) {
+      const message = errorMessage(actionError)
+      setError(actionError)
+      notify(message, 'error')
+
+      try {
+        await refresh()
+        await load(selectedRound)
+      } catch {
+        // The original action error remains the useful message.
+      }
+
+      return { ok: false, error: actionError }
+    } finally {
+      savingRef.current = false
+      setBusy(null)
+    }
   }
 
   if (state === null) {
@@ -791,18 +854,31 @@ export function RoundManagerPanel(): JSX.Element {
                     Info turno
                   </Button>
                   {detail.status === 'DRAFT' ? (
-                    <Button
-                      variant="primary"
-                      onClick={() =>
-                        void run('publish', () =>
-                          window.arbiterDesk.rounds.publish(detail.roundNumber)
-                        )
-                      }
-                      disabled={busy !== null || state.tournamentStatus !== 'ACTIVE'}
-                    >
-                      <CheckCircle2 size={14} />
-                      Pubblica abbinamenti
-                    </Button>
+                    <>
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          setError(null)
+                          setPairingEditorOpen(true)
+                        }}
+                        disabled={busy !== null || state.tournamentStatus !== 'ACTIVE'}
+                      >
+                        <Pencil size={14} />
+                        Modifica abbinamenti
+                      </Button>
+                      <Button
+                        variant="primary"
+                        onClick={() =>
+                          void run('publish', () =>
+                            window.arbiterDesk.rounds.publish(detail.roundNumber)
+                          )
+                        }
+                        disabled={busy !== null || state.tournamentStatus !== 'ACTIVE'}
+                      >
+                        <CheckCircle2 size={14} />
+                        Pubblica abbinamenti
+                      </Button>
+                    </>
                   ) : null}
                   {detail.status === 'PUBLISHED' ? (
                     <Button
@@ -1080,6 +1156,16 @@ export function RoundManagerPanel(): JSX.Element {
         />
       )}
 
+      {pairingEditorOpen && detail !== null ? (
+        <PairingEditorModal
+          detail={detail}
+          participants={state.participants}
+          busy={busy !== null}
+          onClose={() => setPairingEditorOpen(false)}
+          onSubmit={saveEditedPairings}
+        />
+      ) : null}
+
       {availabilityOpen ? (
         <AvailabilityModal
           state={state}
@@ -1111,6 +1197,222 @@ export function RoundManagerPanel(): JSX.Element {
         />
       )}
     </div>
+  )
+}
+
+function PairingEditorModal({
+  detail,
+  participants,
+  busy,
+  onClose,
+  onSubmit
+}: {
+  detail: RoundDetailView
+  participants: readonly RoundParticipantView[]
+  busy: boolean
+  onClose: () => void
+  onSubmit: (
+    roundNumber: number,
+    pairings: readonly DraftPairingInput[]
+  ) => Promise<PairingSaveOutcome>
+}): JSX.Element {
+  const roundNumber = detail.roundNumber
+  const [rows, setRows] = useState<readonly DraftPairingRow[]>(() =>
+    draftRowsFromMatches(detail.matches)
+  )
+  const [localError, setLocalError] = useState<string | null>(null)
+  const [serverError, setServerError] = useState<unknown>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const playedOptions = useMemo(
+    () => eligibleDraftParticipants(participants, roundNumber),
+    [participants, roundNumber]
+  )
+  const requestedByeOptions = useMemo(
+    () => eligibleDraftParticipants(participants, roundNumber, 'REQUESTED_BYE'),
+    [participants, roundNumber]
+  )
+  const locked = submitting || busy
+
+  const updateRow = (
+    tableNumber: number,
+    selection: {
+      readonly whiteEntityId?: string | null
+      readonly blackEntityId?: string | null
+    }
+  ): void => {
+    setLocalError(null)
+    setServerError(null)
+    setRows((current) => updateDraftRowSelection(current, tableNumber, selection))
+  }
+
+  const optionList = (
+    options: readonly RoundParticipantView[],
+    selectedId: string | null
+  ): JSX.Element => {
+    const selectedUnavailable =
+      selectedId !== null && !options.some((participant) => participant.id === selectedId)
+    const selected = selectedUnavailable
+      ? participants.find((participant) => participant.id === selectedId)
+      : undefined
+
+    return (
+      <>
+        {selected === undefined ? null : (
+          <option value={selected.id} disabled>
+            {draftParticipantLabel(selected)} (non disponibile)
+          </option>
+        )}
+        {options.map((participant) => (
+          <option key={participant.id} value={participant.id}>
+            {draftParticipantLabel(participant)}
+          </option>
+        ))}
+      </>
+    )
+  }
+
+  const submit = async (): Promise<void> => {
+    if (locked) {
+      return
+    }
+
+    const validation = validateDraftRows(rows)
+
+    if (!validation.ok) {
+      setServerError(null)
+      setLocalError(validation.issue.message)
+      return
+    }
+
+    setLocalError(null)
+    setServerError(null)
+    setSubmitting(true)
+
+    let outcome: PairingSaveOutcome
+
+    try {
+      outcome = await onSubmit(roundNumber, validation.pairings)
+    } catch (error) {
+      outcome = { ok: false, error }
+    }
+
+    if (outcome.ok) {
+      onClose()
+      return
+    }
+
+    setSubmitting(false)
+    setServerError(outcome.error)
+  }
+
+  return (
+    <Modal
+      title={`Modifica abbinamenti · Turno ${roundNumber}`}
+      description="Correggi i partecipanti della bozza. Tavoli e tipi di riposo restano invariati; gli avvisi saranno aggiornati dopo il salvataggio."
+      onClose={locked ? () => undefined : onClose}
+      wide
+    >
+      <div className="grid gap-4">
+        {localError === null ? null : (
+          <p
+            role="alert"
+            className="rounded-xl border border-rose-400/20 bg-rose-400/10 px-3 py-2 text-xs leading-5 text-rose-200"
+          >
+            {localError}
+          </p>
+        )}
+        {serverError === null ? null : <ErrorAlert error={serverError} />}
+
+        <div className="grid gap-3">
+          {rows.map((row) => {
+            const isBye = row.byeType !== 'NONE'
+            const options =
+              row.byeType === 'REQUESTED_BYE' ? requestedByeOptions : playedOptions
+
+            return (
+              <div
+                key={row.tableNumber}
+                className="rounded-2xl border border-white/5 bg-surface-950/35 p-4"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="numeric text-xs font-semibold text-slate-200">
+                    Tavolo {row.tableNumber}
+                  </span>
+                  {isBye ? <Badge tone="amber">{byeTypeLabel(row.byeType)}</Badge> : null}
+                </div>
+
+                {isBye ? (
+                  <div className="mt-3">
+                    <Field label="Partecipante a riposo">
+                      <Select
+                        value={row.whiteEntityId ?? ''}
+                        disabled={locked}
+                        onChange={(event) =>
+                          updateRow(row.tableNumber, {
+                            whiteEntityId:
+                              event.target.value === '' ? null : event.target.value
+                          })
+                        }
+                      >
+                        <option value="">Seleziona partecipante…</option>
+                        {optionList(options, row.whiteEntityId)}
+                      </Select>
+                    </Field>
+                  </div>
+                ) : (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <Field label="Bianco / Casa">
+                      <Select
+                        value={row.whiteEntityId ?? ''}
+                        disabled={locked}
+                        onChange={(event) =>
+                          updateRow(row.tableNumber, {
+                            whiteEntityId:
+                              event.target.value === '' ? null : event.target.value
+                          })
+                        }
+                      >
+                        <option value="">Seleziona partecipante…</option>
+                        {optionList(options, row.whiteEntityId)}
+                      </Select>
+                    </Field>
+                    <Field label="Nero / Ospite">
+                      <Select
+                        value={row.blackEntityId ?? ''}
+                        disabled={locked}
+                        onChange={(event) =>
+                          updateRow(row.tableNumber, {
+                            blackEntityId:
+                              event.target.value === '' ? null : event.target.value
+                          })
+                        }
+                      >
+                        <option value="">Seleziona partecipante…</option>
+                        {optionList(options, row.blackEntityId)}
+                      </Select>
+                    </Field>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+
+        <p className="rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-[11px] leading-4 text-amber-200">
+          Gli incontri già giocati e gli squilibri di colore non bloccano il salvataggio:
+          verranno segnalati come avvisi.
+        </p>
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button variant="ghost" onClick={onClose} disabled={locked}>
+            Annulla
+          </Button>
+          <Button variant="primary" onClick={() => void submit()} disabled={locked}>
+            {submitting ? 'Salvataggio…' : 'Salva abbinamenti'}
+          </Button>
+        </div>
+      </div>
+    </Modal>
   )
 }
 

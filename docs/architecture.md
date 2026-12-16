@@ -305,6 +305,26 @@ The admin renderer gains two tabs:
   forfeit, publish/complete/reopen and an inline standings table.
 - **Classifica**: the full standings view through the last published/completed round.
 
+### Draft pairing editor flow (CRUD audit)
+
+For a `DRAFT` round in an `ACTIVE` tournament the Round Manager exposes **Modifica
+abbinamenti**. `PairingEditorModal` initializes its local rows from `draftRowsFromMatches`
+(table number, bye type, white and black entity ids), keeps every row and lets the arbiter
+change both sides of normal matches or the single participant of a bye. The pure
+`draftPairings.ts` helper normalizes rows (sort by table, keep table number and bye type, keep
+bye rows single-sided), filters options through `eligibleDraftParticipants` (`TPN · name`
+labels, no UUIDs; requested byes use paused participants required by the backend) and
+validates locally on submit: missing selection, missing bye participant, self-pairing and
+duplicates across matches/byes. Rematches and colour issues are not checked locally.
+
+On submit the modal sends all returned `pairings` to the existing `rounds.savePairings` IPC
+channel through `saveEditedPairings` in `RoundManagerPanel`. The parent wrapper reuses the
+existing single-writer/revision-guard/audit flow, refreshes the snapshot and reloads the
+round on success, and keeps the modal open with local edits on failure while showing the
+Italian error. Backend `validateDraftPairings` remains authoritative and the resulting
+warnings/standings become visible after the reload. Drag-and-drop table swaps and colour
+inversion continue to use the same channel and are untouched.
+
 ## 6.4 Projector window (Step 6)
 
 The projector is a separate `BrowserWindow` loading `projector.html` with the read-only

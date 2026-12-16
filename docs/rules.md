@@ -559,6 +559,22 @@ explicit destructive confirmation, destroys the results and returns the round to
   the warnings.
 - Draft changes do not change the stored `input_hash`: the hash describes the engine input,
   not the manual output.
+- UI editor **Modifica abbinamenti** is available only for a `DRAFT` round in an `ACTIVE`
+  tournament. It edits all rows of the current draft: normal matches have Bianco/Casa and
+  Nero/Ospite selects; bye rows have one participant select. Table numbers and bye types are
+  immutable, no table is added/removed and no match is automatically converted to/from a bye.
+- Editor options show only active, non-withdrawn participants whose `entryRound` is at most the
+  current round and who are not paused for that round. For a `REQUESTED_BYE` row, only
+  participants paused for that round are offered, because the backend structural contract
+  requires that shape. Options always show TPN and name, never a UUID.
+- Local validation before submit blocks missing match/bye selections, self-pairings, and a
+  participant duplicated across tables or between a match and a bye, with Italian messages.
+  Rematches and colour issues are deliberately not local blockers: the service persists them
+  as warnings after saving. Backend validation remains authoritative.
+- Saving sends every row (not only modified rows) to `rounds.savePairings`, preserving each
+  `tableNumber` and `byeType`. On error the modal stays open with local edits and the Italian
+  message; on success it closes, reloads the round, warnings and standings. Existing colour
+  inversion and table drag-and-drop remain unchanged.
 
 ### Warnings
 
