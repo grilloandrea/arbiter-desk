@@ -214,6 +214,7 @@ async function connectCdp(target) {
   const pending = new Map()
   const errors = []
   const requests = []
+  const dialogs = []
 
   ws.onmessage = (message) => {
     const payload = JSON.parse(message.data)
@@ -223,7 +224,20 @@ async function connectCdp(target) {
       if (payload.error) reject(new Error(JSON.stringify(payload.error)))
       else resolveCall(payload.result)
     } else if (payload.method) {
-      if (payload.method === 'Runtime.exceptionThrown') {
+      if (payload.method === 'Page.javascriptDialogOpening') {
+        dialogs.push({
+          type: payload.params?.type ?? '',
+          message: payload.params?.message ?? ''
+        })
+        const dialogId = nextId++
+        ws.send(
+          JSON.stringify({
+            id: dialogId,
+            method: 'Page.handleJavaScriptDialog',
+            params: { accept: true }
+          })
+        )
+      } else if (payload.method === 'Runtime.exceptionThrown') {
         errors.push(payload)
       } else if (
         payload.method === 'Runtime.consoleAPICalled' &&
@@ -260,6 +274,7 @@ async function connectCdp(target) {
   await send('Runtime.enable')
   await send('Log.enable')
   await send('Network.enable')
+  await send('Page.enable')
 
   const evaluate = async (expression) => {
     const result = await send('Runtime.evaluate', {
@@ -283,7 +298,7 @@ async function connectCdp(target) {
     }
   }
 
-  return { send, evaluate, close, errors, requests }
+  return { send, evaluate, close, errors, requests, dialogs }
 }
 
 async function waitForValue(cdp, expression, predicate, timeoutMs = 20_000) {
@@ -377,6 +392,851 @@ async function callApiWithDialog(cdp, path, args, dialogPath, label) {
     throw new Error(`Timed out waiting for IPC response after dialog (${label})`)
   }
   return response
+}
+
+async function clickUiButton(
+  cdp,
+  text,
+  { exact = false, scopeSelector = null, timeoutMs = 15_000 } = {}
+) {
+  const start = Date.now()
+  for (;;) {
+    const state = await cdp.evaluate(`(() => {
+      const scope = ${scopeSelector === null ? 'document' : `document.querySelector(${JSON.stringify(scopeSelector)})`};
+      if (!scope) return { found: false };
+      const wanted = ${JSON.stringify(text)};
+      const buttons = Array.from(scope.querySelectorAll('button')).filter((button) => {
+        const label = (button.textContent ?? '').replace(/\\s+/g, ' ').trim();
+        const rect = button.getBoundingClientRect();
+        return (${exact ? 'label === wanted' : 'label.includes(wanted)'}) && rect.width > 0 && rect.height > 0;
+      });
+      if (buttons.length === 0) return { found: false };
+      const button = buttons[0];
+      if (button.disabled) return { found: true, disabled: true };
+      button.click();
+      return { found: true, clicked: true };
+    })()`)
+    if (state.clicked) return
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`UI button not clickable: ${text} (${JSON.stringify(state)})`)
+    }
+    await sleep(150)
+  }
+}
+
+async function setEditorSelect(cdp, tableNumber, side, value) {
+  const result = await cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    if (!dialog) return { ok: false, reason: 'no-dialog' };
+    const header = 'Tavolo ' + ${JSON.stringify(tableNumber)};
+    const spans = Array.from(dialog.querySelectorAll('span')).filter(
+      (span) => (span.textContent ?? '').trim() === header
+    );
+    if (spans.length !== 1) return { ok: false, reason: 'row', count: spans.length };
+    const row = spans[0].closest('div.rounded-2xl');
+    if (!row) return { ok: false, reason: 'row-container' };
+    const selects = Array.from(row.querySelectorAll('select'));
+    const index = selects.length === 1 ? 0 : (${JSON.stringify(side)} === 'white' ? 0 : 1);
+    const select = selects[index];
+    if (!select) return { ok: false, reason: 'select' };
+    const option = Array.from(select.options).find(
+      (candidate) => candidate.value === ${JSON.stringify(value)} && !candidate.disabled
+    );
+    if (!option) {
+      return {
+        ok: false,
+        reason: 'option',
+        options: Array.from(select.options).map((candidate) => ({ value: candidate.value, disabled: candidate.disabled }))
+      };
+    }
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    setter.call(select, ${JSON.stringify(value)});
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    return { ok: true, value: select.value };
+  })()`)
+  if (!result?.ok) {
+    throw new Error(
+      `Could not set editor select table ${tableNumber} ${side}: ${JSON.stringify(result)}`
+    )
+  }
+  await sleep(100)
+}
+
+async function readEditorDialog(cdp) {
+  return await cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    if (!dialog) return null;
+    return {
+      title: dialog.querySelector('h2')?.textContent?.trim() ?? '',
+      text: dialog.innerText,
+      selects: Array.from(dialog.querySelectorAll('select')).map((select) => select.value),
+      options: Array.from(dialog.querySelectorAll('select')).map((select) =>
+        Array.from(select.options)
+          .filter((option) => !option.disabled && option.value !== '')
+          .map((option) => (option.textContent ?? '').trim())
+      ),
+      alerts: Array.from(dialog.querySelectorAll('[role="alert"]')).map((node) =>
+        (node.textContent ?? '').replace(/\\s+/g, ' ').trim()
+      )
+    };
+  })()`)
+}
+
+async function waitForEditorDialog(cdp, predicate, timeoutMs = 15_000) {
+  return await waitForValue(
+    cdp,
+    `(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      if (!dialog) return null;
+      return {
+        title: dialog.querySelector('h2')?.textContent?.trim() ?? '',
+        text: dialog.innerText,
+        selects: Array.from(dialog.querySelectorAll('select')).map((select) => select.value),
+        options: Array.from(dialog.querySelectorAll('select')).map((select) =>
+          Array.from(select.options)
+            .filter((option) => !option.disabled && option.value !== '')
+            .map((option) => (option.textContent ?? '').trim())
+        ),
+        alerts: Array.from(dialog.querySelectorAll('[role="alert"]')).map((node) =>
+          (node.textContent ?? '').replace(/\\s+/g, ' ').trim()
+        )
+      };
+    })()`,
+    (value) => value !== null && predicate(value),
+    timeoutMs
+  )
+}
+
+async function waitForDialogClosed(cdp, timeoutMs = 15_000) {
+  await waitForValue(
+    cdp,
+    `Boolean(document.querySelector('[role="dialog"]'))`,
+    (value) => value === false,
+    timeoutMs
+  )
+}
+
+async function readAuditPanel(cdp) {
+  return await cdp.evaluate(`(() => {
+    const heading = Array.from(document.querySelectorAll('h2')).find(
+      (node) => (node.textContent ?? '').trim() === 'Attività'
+    );
+    if (!heading) return null;
+    const panel = heading.closest('section');
+    if (!panel) return null;
+    const details = Array.from(panel.querySelectorAll('details'));
+    const footer = Array.from(panel.querySelectorAll('p'))
+      .map((node) => (node.textContent ?? '').replace(/\\s+/g, ' ').trim())
+      .find((text) => /\\d+–\\d+ di \\d+/.test(text)) ?? '';
+    const range = /(\\d+)–(\\d+) di (\\d+)/.exec(footer);
+    const buttons = Array.from(panel.querySelectorAll('button')).map((button) => ({
+      label: (button.textContent ?? '').replace(/\\s+/g, ' ').trim(),
+      disabled: button.disabled
+    }));
+    return {
+      text: panel.innerText,
+      detailsCount: details.length,
+      openDetails: details.filter((node) => node.open).length,
+      range: range === null ? null : { from: Number(range[1]), to: Number(range[2]), total: Number(range[3]) },
+      buttons
+    };
+  })()`)
+}
+
+async function waitForAuditPanel(cdp, predicate, timeoutMs = 15_000) {
+  return await waitForValue(
+    cdp,
+    `(() => {
+      const heading = Array.from(document.querySelectorAll('h2')).find(
+        (node) => (node.textContent ?? '').trim() === 'Attività'
+      );
+      if (!heading) return null;
+      const panel = heading.closest('section');
+      if (!panel) return null;
+      const details = Array.from(panel.querySelectorAll('details'));
+      const footer = Array.from(panel.querySelectorAll('p'))
+        .map((node) => (node.textContent ?? '').replace(/\\s+/g, ' ').trim())
+        .find((text) => /\\d+–\\d+ di \\d+/.test(text)) ?? '';
+      const range = /(\\d+)–(\\d+) di (\\d+)/.exec(footer);
+      const buttons = Array.from(panel.querySelectorAll('button')).map((button) => ({
+        label: (button.textContent ?? '').replace(/\\s+/g, ' ').trim(),
+        disabled: button.disabled
+      }));
+      return {
+        text: panel.innerText,
+        detailsCount: details.length,
+        openDetails: details.filter((node) => node.open).length,
+        range: range === null ? null : { from: Number(range[1]), to: Number(range[2]), total: Number(range[3]) },
+        buttons
+      };
+    })()`,
+    (value) => value !== null && predicate(value),
+    timeoutMs
+  )
+}
+
+async function readBackupRows(cdp) {
+  return await cdp.evaluate(`(() => ({
+    heading: Array.from(document.querySelectorAll('h2')).some(
+      (node) => (node.textContent ?? '').trim() === 'Copie di sicurezza'
+    ),
+    names: Array.from(document.querySelectorAll('span.numeric'))
+      .map((span) => (span.textContent ?? '').trim())
+      .filter((text) => /^arbiterdesk-.+\\.db$/i.test(text))
+  }))()`)
+}
+
+async function waitForBackupRows(cdp, predicate, timeoutMs = 15_000) {
+  return await waitForValue(
+    cdp,
+    `(() => ({
+      heading: Array.from(document.querySelectorAll('h2')).some(
+        (node) => (node.textContent ?? '').trim() === 'Copie di sicurezza'
+      ),
+      names: Array.from(document.querySelectorAll('span.numeric'))
+        .map((span) => (span.textContent ?? '').trim())
+        .filter((text) => /^arbiterdesk-.+\\.db$/i.test(text))
+    }))()`,
+    (value) => value.heading && predicate(value),
+    timeoutMs
+  )
+}
+
+async function clickBackupRowButton(cdp, fileName, label, timeoutMs = 15_000) {
+  const start = Date.now()
+  for (;;) {
+    const state = await cdp.evaluate(`(() => {
+      const target = ${JSON.stringify(fileName)};
+      const wanted = ${JSON.stringify(label)};
+      const spans = Array.from(document.querySelectorAll('span.numeric')).filter(
+        (span) => (span.textContent ?? '').trim() === target
+      );
+      if (spans.length !== 1) return { found: false, count: spans.length };
+      const row = spans[0].closest('div.rounded-2xl');
+      if (!row) return { found: false, reason: 'row' };
+      const button = Array.from(row.querySelectorAll('button')).find((candidate) =>
+        (candidate.textContent ?? '').includes(wanted)
+      );
+      if (!button) return { found: false, reason: 'button' };
+      if (button.disabled) return { found: true, disabled: true };
+      button.click();
+      return { found: true, clicked: true };
+    })()`)
+    if (state.clicked) return
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`Backup row button not clickable: ${fileName} ${label} (${JSON.stringify(state)})`)
+    }
+    await sleep(150)
+  }
+}
+
+async function clickRecentRowButton(cdp, tournamentName, label, timeoutMs = 15_000) {
+  const start = Date.now()
+  for (;;) {
+    const state = await cdp.evaluate(`(() => {
+      const target = ${JSON.stringify(tournamentName)};
+      const wanted = ${JSON.stringify(label)};
+      const titles = Array.from(document.querySelectorAll('p')).filter(
+        (node) => (node.textContent ?? '').trim() === target
+      );
+      if (titles.length !== 1) return { found: false, count: titles.length };
+      const row = titles[0].closest('div.rounded-2xl');
+      if (!row) return { found: false, reason: 'row' };
+      const button = Array.from(row.querySelectorAll('button')).find((candidate) =>
+        (candidate.textContent ?? '').includes(wanted)
+      );
+      if (!button) return { found: false, reason: 'button' };
+      if (button.disabled) return { found: true, disabled: true };
+      button.click();
+      return { found: true, clicked: true };
+    })()`)
+    if (state.clicked) return
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`Recent row button not clickable: ${tournamentName} ${label} (${JSON.stringify(state)})`)
+    }
+    await sleep(150)
+  }
+}
+
+const UUID_PATTERN = /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i
+const RAW_AUDIT_CODE_PATTERN =
+  /\b(?:TOURNAMENT|DATABASE|JSON|MASS|PLAYER|TEAM|ROUND|PAIRING_WARNING|AVAILABILITY)_[A-Z_]+\b/
+
+function assertNoTechnicalLeak(text, label) {
+  assert(!UUID_PATTERN.test(text), `${label} main view shows no raw UUIDs`)
+  assert(
+    !RAW_AUDIT_CODE_PATTERN.test(text),
+    `${label} main view shows no raw audit action codes`
+  )
+  assert(
+    !/\{"|"roundNumber"|"pairings"|payload/i.test(text),
+    `${label} main view shows no raw JSON payload`
+  )
+}
+
+async function verifyIndividualAuditUi(admin) {
+  await clickUiButton(admin, 'Attività', { exact: true })
+  const before = await callApi(admin, 'audit.list', [{ offset: 0, limit: 50 }])
+  const view = await waitForAuditPanel(
+    admin,
+    (panel) =>
+      panel.detailsCount > 0 &&
+      panel.range !== null &&
+      panel.range.from === 1 &&
+      panel.openDetails === 0
+  )
+  assert(
+    before?.ok === true && view.range !== null && view.range.total === before.data.total,
+    `individual Attività shows all ${before?.data?.total} recorded operations`
+  )
+  assert(
+    view.detailsCount === before.data.total && view.range.to === before.data.total,
+    'individual Attività renders one entry per recorded operation on a single page'
+  )
+
+  const expectedLabels = [
+    'Torneo creato',
+    'Giocatore aggiunto',
+    'Importazione degli iscritti completata',
+    'Stato del torneo aggiornato',
+    'Turno generato',
+    'Turno pubblicato',
+    'Risultato inserito',
+    'Turno concluso',
+    'Torneo ripristinato da una copia'
+  ]
+  for (const label of expectedLabels) {
+    assert(view.text.includes(label), `individual Attività shows Italian label "${label}"`)
+  }
+  assert(
+    view.text.indexOf('Torneo ripristinato da una copia') <
+      view.text.indexOf('Turno concluso'),
+    'individual Attività lists the newest restored operation first'
+  )
+  assert(
+    view.text.includes('Giocatore · ') || view.text.includes('Giocatore'),
+    'individual Attività resolves participant entity labels'
+  )
+  assert(
+    /Revisione\s+\d+/i.test(view.text),
+    'individual Attività shows Italian revision badges'
+  )
+  assertNoTechnicalLeak(view.text, 'individual Attività')
+
+  const detailsProbe = await admin.evaluate(`(() => {
+    const heading = Array.from(document.querySelectorAll('h2')).find(
+      (node) => (node.textContent ?? '').trim() === 'Attività'
+    );
+    const panel = heading?.closest('section');
+    const details = panel?.querySelector('details');
+    const summary = details?.querySelector('summary');
+    if (!details || !summary) return null;
+    summary.click();
+    return true;
+  })()`)
+  assert(detailsProbe === true, 'individual Attività technical details can be expanded')
+  await sleep(120)
+  const expanded = await admin.evaluate(`(() => {
+    const heading = Array.from(document.querySelectorAll('h2')).find(
+      (node) => (node.textContent ?? '').trim() === 'Attività'
+    );
+    const panel = heading?.closest('section');
+    const details = panel?.querySelector('details');
+    return {
+      open: Boolean(details?.open),
+      text: details?.innerText ?? ''
+    };
+  })()`)
+  assert(
+    expanded.open === true &&
+      expanded.text.includes('Azione') &&
+      expanded.text.includes('Payload') &&
+      UUID_PATTERN.test(expanded.text) &&
+      RAW_AUDIT_CODE_PATTERN.test(expanded.text),
+    'individual Attività raw IDs/codes/payload appear only inside technical details'
+  )
+  await admin.evaluate(`(() => {
+    const heading = Array.from(document.querySelectorAll('h2')).find(
+      (node) => (node.textContent ?? '').trim() === 'Attività'
+    );
+    const details = heading?.closest('section')?.querySelector('details');
+    if (details) details.open = false;
+    return true;
+  })()`)
+
+  const after = await callApi(admin, 'audit.list', [{ offset: 0, limit: 50 }])
+  assert(
+    after?.ok === true &&
+      after.data.total === before.data.total &&
+      after.data.revision === before.data.revision,
+    'individual Attività read-only view does not change audit total or revision'
+  )
+}
+
+async function verifyTeamAuditUi(admin) {
+  await clickUiButton(admin, 'Attività', { exact: true })
+  const api = await callApi(admin, 'audit.list', [{ offset: 0, limit: 50 }])
+  assert(
+    api?.ok === true && api.data.total > 50,
+    `team tournament recorded ${api?.data?.total} audit entries (> 50)`
+  )
+  const total = api.data.total
+  const first = await waitForAuditPanel(
+    admin,
+    (panel) =>
+      panel.range !== null &&
+      panel.range.from === 1 &&
+      panel.range.to === 50 &&
+      panel.range.total === total &&
+      panel.detailsCount === 50 &&
+      panel.openDetails === 0
+  )
+  assert(
+    first.detailsCount === 50 && first.range.total === total,
+    'team Attività renders the first page of 50 entries'
+  )
+  const expectedLabels = [
+    'Turno generato',
+    'Abbinamenti aggiornati',
+    'Formazione salvata',
+    'Colori dell’incontro invertiti',
+    'Turno pubblicato',
+    'Risultato di scacchiera inserito',
+    'Turno concluso'
+  ]
+  for (const label of expectedLabels) {
+    assert(first.text.includes(label), `team Attività page 1 shows Italian label "${label}"`)
+  }
+  assert(
+    !first.text.includes('Torneo creato'),
+    'team Attività page 1 does not include the oldest creation entry'
+  )
+  assertNoTechnicalLeak(first.text, 'team Attività page 1')
+  assert(
+    first.buttons.some((button) => button.label === 'Precedente' && button.disabled) &&
+      first.buttons.some((button) => button.label === 'Successiva' && !button.disabled),
+    'team Attività pagination buttons reflect first-page state'
+  )
+
+  await clickUiButton(admin, 'Successiva', { exact: true })
+  const second = await waitForAuditPanel(
+    admin,
+    (panel) =>
+      panel.range !== null &&
+      panel.range.from === 51 &&
+      panel.range.to === total &&
+      panel.range.total === total &&
+      panel.detailsCount === total - 50
+  )
+  assert(
+    second.text.includes('Torneo creato') &&
+      !second.text.includes('Abbinamenti aggiornati') &&
+      second.detailsCount === total - 50,
+    'team Attività Successiva shows the remaining oldest records'
+  )
+  assertNoTechnicalLeak(second.text, 'team Attività page 2')
+  assert(
+    second.buttons.some((button) => button.label === 'Precedente' && !button.disabled) &&
+      second.buttons.some((button) => button.label === 'Successiva' && button.disabled),
+    'team Attività pagination buttons reflect last-page state'
+  )
+
+  await clickUiButton(admin, 'Precedente', { exact: true })
+  const back = await waitForAuditPanel(
+    admin,
+    (panel) =>
+      panel.range !== null &&
+      panel.range.from === 1 &&
+      panel.range.to === 50 &&
+      panel.range.total === total &&
+      panel.detailsCount === 50
+  )
+  assert(
+    back.range.from === 1 && back.range.to === 50,
+    'team Attività Precedente returns to the first page'
+  )
+
+  const auditAfter = await callApi(admin, 'audit.list', [{ offset: 0, limit: 50 }])
+  assert(
+    auditAfter?.ok === true &&
+      auditAfter.data.total === total &&
+      auditAfter.data.revision === api.data.revision,
+    'team Attività paging is read-only (audit total and revision unchanged)'
+  )
+  assert(
+    admin.errors.length === 0,
+    'packaged team workspace has zero console/runtime errors after CRUD UI checks'
+  )
+}
+
+async function verifyBackupDeleteUi(admin) {
+  await clickUiButton(admin, 'Copie di sicurezza', { exact: true })
+  const beforeApi = await callApi(admin, 'backups.list')
+  assert(
+    beforeApi?.ok === true && beforeApi.data.length >= 1,
+    `backup list is available before UI deletion (${beforeApi?.data?.length})`
+  )
+  const beforeNames = beforeApi.data.map((entry) => entry.fileName)
+  const beforeView = await waitForBackupRows(
+    admin,
+    (rows) =>
+      rows.names.length === beforeNames.length &&
+      beforeNames.every((name) => rows.names.includes(name))
+  )
+  assert(
+    beforeView.names.length === beforeNames.length,
+    'Copie di sicurezza tab lists existing backups'
+  )
+
+  await clickUiButton(admin, 'Crea copia di sicurezza', { exact: true })
+  const createdView = await waitForBackupRows(
+    admin,
+    (rows) => rows.names.length === beforeNames.length + 1
+  )
+  const newNames = createdView.names.filter((name) => !beforeNames.includes(name))
+  assert(
+    newNames.length === 1,
+    `Crea copia di sicurezza created exactly one new backup (${newNames.join(', ')})`
+  )
+  const deletedName = newNames[0]
+  const deletedPath = join(dataDir, 'backups', deletedName)
+  assert(
+    existsSync(deletedPath) && statSync(deletedPath).size > 0,
+    `new backup file exists on disk before deletion (${deletedName})`
+  )
+
+  await clickBackupRowButton(admin, deletedName, 'Elimina')
+  const afterView = await waitForBackupRows(
+    admin,
+    (rows) =>
+      !rows.names.includes(deletedName) &&
+      rows.names.length === beforeNames.length &&
+      beforeNames.every((name) => rows.names.includes(name))
+  )
+  assert(
+    afterView.names.length === beforeNames.length,
+    'Elimina removed only the selected backup from the UI list'
+  )
+  assert(
+    admin.dialogs.some(
+      (dialog) => dialog.message === 'Eliminare questa copia? Il torneo attuale non cambia.'
+    ),
+    'backup deletion showed the Italian confirmation message'
+  )
+  assert(
+    !existsSync(deletedPath) &&
+      !existsSync(`${deletedPath}-wal`) &&
+      !existsSync(`${deletedPath}-shm`),
+    'deleted backup and its sidecars are gone from disk'
+  )
+  for (const name of beforeNames) {
+    assert(
+      existsSync(join(dataDir, 'backups', name)),
+      `existing backup preserved after UI deletion: ${name}`
+    )
+  }
+  const afterApi = await callApi(admin, 'backups.list')
+  assert(
+    afterApi?.ok === true &&
+      afterApi.data.length === beforeNames.length &&
+      beforeNames.every((name) => afterApi.data.some((entry) => entry.fileName === name)),
+    'backups IPC list matches preserved copies after UI deletion'
+  )
+  const stateAfterDelete = await callApi(admin, 'rounds.getState', [{ roundNumber: 2 }])
+  assert(
+    stateAfterDelete?.ok === true &&
+      stateAfterDelete.data.detail.status === 'COMPLETED' &&
+      stateAfterDelete.data.standings.rows.reduce((sum, row) => sum + row.scoreX2, 0) === 16,
+    'open tournament remains intact after deleting another backup'
+  )
+}
+
+async function verifyTeamDraftPairingEditorUi(admin, originalMatches, expectedTeamNames) {
+  await waitForValue(
+    admin,
+    `(() => {
+      const heading = Array.from(document.querySelectorAll('h2')).find(
+        (node) => (node.textContent ?? '').trim() === 'Turno 1 · Bozza'
+      );
+      const button = Array.from(document.querySelectorAll('button')).find(
+        (candidate) => (candidate.textContent ?? '').replace(/\\s+/g, ' ').trim() === 'Modifica abbinamenti'
+      );
+      return Boolean(heading && button && !button.disabled);
+    })()`,
+    (value) => value === true,
+    20_000
+  )
+  assert(
+    true,
+    'packaged UI shows Turno 1 · Bozza with enabled Modifica abbinamenti'
+  )
+
+  const originalByTable = originalMatches
+    .slice()
+    .sort((left, right) => left.tableNumber - right.tableNumber)
+    .map((match) => ({
+      tableNumber: match.tableNumber,
+      whiteEntityId: match.whiteEntityId,
+      blackEntityId: match.blackEntityId
+    }))
+  const tableOne = originalByTable[0]
+  const tableTwo = originalByTable[1]
+  assert(
+    originalByTable.length === 2 &&
+      tableOne !== undefined &&
+      tableTwo !== undefined &&
+      tableOne.blackEntityId !== null &&
+      tableTwo.blackEntityId !== null,
+    'team draft fixture has two complete matches'
+  )
+
+  const openEditor = async () => {
+    await clickUiButton(admin, 'Modifica abbinamenti', { exact: true })
+    return await waitForEditorDialog(
+      admin,
+      (dialog) => dialog.title.includes('Modifica abbinamenti · Turno 1') && dialog.selects.length === 4
+    )
+  }
+  const readPairings = async () => {
+    const state = await callApi(admin, 'rounds.getState', [{ roundNumber: 1 }])
+    if (state?.ok !== true) throw new Error('rounds.getState failed')
+    return {
+      revision: state.data.revision,
+      matches: state.data.detail.matches
+        .slice()
+        .sort((left, right) => left.tableNumber - right.tableNumber)
+        .map((match) => ({
+          tableNumber: match.tableNumber,
+          whiteEntityId: match.whiteEntityId,
+          blackEntityId: match.blackEntityId,
+          byeType: match.byeType,
+          origin: match.origin,
+          isManual: match.isManual
+        }))
+    }
+  }
+
+  let dialog = await openEditor()
+  assert(
+    dialog.title === 'Modifica abbinamenti · Turno 1' &&
+      dialog.selects.includes(tableOne.whiteEntityId) &&
+      dialog.selects.includes(tableTwo.whiteEntityId),
+    'Modifica abbinamenti modal opens with TPN-prefixed participant options'
+  )
+  assert(
+    dialog.selects.length === 4 &&
+      dialog.options.every(
+        (labels) =>
+          labels.length === 4 &&
+          labels.every((label) => /^\d+ · Squadra /.test(label))
+      ) &&
+      expectedTeamNames.every((name) => dialog.options[0].some((label) => label.includes(name))),
+    'draft editor options use TPN · name labels for eligible teams'
+  )
+  assert(
+    !UUID_PATTERN.test(dialog.text),
+    'draft editor modal text contains no UUIDs'
+  )
+
+  await setEditorSelect(admin, tableOne.tableNumber, 'white', tableTwo.whiteEntityId)
+  await setEditorSelect(admin, tableTwo.tableNumber, 'white', tableOne.whiteEntityId)
+  const swappedView = await readEditorDialog(admin)
+  assert(
+    swappedView !== null &&
+      swappedView.selects[0] === tableTwo.whiteEntityId &&
+      swappedView.selects[2] === tableOne.whiteEntityId,
+    'UI selects accept a valid swap between the two tables'
+  )
+  await clickUiButton(admin, 'Salva abbinamenti', { exact: true })
+  await waitForDialogClosed(admin)
+  const saved = await waitForValue(
+    admin,
+    `(async () => {
+      const response = await window.__api('rounds.getState', { roundNumber: 1 });
+      if (!response?.ok) return { ok: false };
+      const matches = response.data.detail.matches
+        .slice()
+        .sort((left, right) => left.tableNumber - right.tableNumber)
+        .map((match) => ({
+          tableNumber: match.tableNumber,
+          whiteEntityId: match.whiteEntityId,
+          blackEntityId: match.blackEntityId,
+          origin: match.origin,
+          isManual: match.isManual
+        }));
+      return { ok: true, matches };
+    })()`,
+    (value) =>
+      value?.ok === true &&
+      value.matches[0].tableNumber === 1 &&
+      value.matches[0].whiteEntityId === tableTwo.whiteEntityId &&
+      value.matches[0].blackEntityId === tableOne.blackEntityId &&
+      value.matches[1].whiteEntityId === tableOne.whiteEntityId &&
+      value.matches[1].blackEntityId === tableTwo.blackEntityId,
+    15_000
+  )
+  assert(
+    saved.matches.every((match) => match.origin === 'MANUAL' && match.isManual === true),
+    'saved draft swap persisted with manual origin and isManual flags'
+  )
+
+  const auditBeforeInvalid = await callApi(admin, 'audit.list', [{ offset: 0, limit: 5 }])
+  const stateBeforeInvalid = await readPairings()
+
+  dialog = await openEditor()
+  assert(
+    dialog.selects[0] === tableTwo.whiteEntityId &&
+      dialog.selects[2] === tableOne.whiteEntityId,
+    'reopened editor starts from the persisted manual draft'
+  )
+  await setEditorSelect(admin, tableTwo.tableNumber, 'white', tableOne.blackEntityId)
+  await clickUiButton(admin, 'Salva abbinamenti', { exact: true })
+  await sleep(300)
+  const invalidDialog = await readEditorDialog(admin)
+  assert(
+    invalidDialog !== null,
+    'invalid duplicate draft keeps the editor modal open without saving'
+  )
+  assert(
+    invalidDialog.title === 'Modifica abbinamenti · Turno 1' &&
+      invalidDialog.alerts.some((alert) =>
+        alert.includes('Tavolo 2: il partecipante compare già al tavolo 1.')
+      ),
+    'invalid duplicate shows the Italian local validation message'
+  )
+  const stateAfterInvalid = await readPairings()
+  const auditAfterInvalid = await callApi(admin, 'audit.list', [{ offset: 0, limit: 5 }])
+  assert(
+    stateAfterInvalid.revision === stateBeforeInvalid.revision &&
+      JSON.stringify(stateAfterInvalid.matches) === JSON.stringify(stateBeforeInvalid.matches) &&
+      auditAfterInvalid?.ok === true &&
+      auditAfterInvalid.data.total === auditBeforeInvalid.data.total,
+    'invalid duplicate draft is not saved (revision, matches and audit unchanged)'
+  )
+  await clickUiButton(admin, 'Annulla', { exact: true })
+  await waitForDialogClosed(admin)
+
+  dialog = await openEditor()
+  assert(
+    dialog.selects[0] === tableTwo.whiteEntityId &&
+      dialog.selects[2] === tableOne.whiteEntityId,
+    'editor still shows the saved manual state after cancelling the invalid edit'
+  )
+  await setEditorSelect(admin, tableOne.tableNumber, 'white', tableOne.whiteEntityId)
+  await setEditorSelect(admin, tableTwo.tableNumber, 'white', tableTwo.whiteEntityId)
+  await clickUiButton(admin, 'Salva abbinamenti', { exact: true })
+  await waitForDialogClosed(admin)
+  const restoredDraft = await waitForValue(
+    admin,
+    `(async () => {
+      const response = await window.__api('rounds.getState', { roundNumber: 1 });
+      if (!response?.ok) return { ok: false };
+      return {
+        ok: true,
+        matches: response.data.detail.matches
+          .slice()
+          .sort((left, right) => left.tableNumber - right.tableNumber)
+          .map((match) => ({
+            tableNumber: match.tableNumber,
+            whiteEntityId: match.whiteEntityId,
+            blackEntityId: match.blackEntityId,
+            origin: match.origin,
+            isManual: match.isManual
+          }))
+      };
+    })()`,
+    (value) =>
+      value?.ok === true &&
+      value.matches[0].tableNumber === 1 &&
+      value.matches[0].whiteEntityId === tableOne.whiteEntityId &&
+      value.matches[0].blackEntityId === tableOne.blackEntityId &&
+      value.matches[1].whiteEntityId === tableTwo.whiteEntityId &&
+      value.matches[1].blackEntityId === tableTwo.blackEntityId,
+    15_000
+  )
+  assert(
+    restoredDraft.matches.every((match) => match.origin === 'MANUAL' && match.isManual === true),
+    'original draft pairings restored through UI while manual origin remains recorded'
+  )
+}
+
+async function verifyRemoveRecentUi(admin) {
+  const closed = await callApi(admin, 'tournament.close')
+  assert(
+    closed?.ok === true && closed.data.closed === true,
+    'team tournament closed through IPC before recent removal UI check'
+  )
+  await waitForValue(
+    admin,
+    `(() => {
+      const heading = Array.from(document.querySelectorAll('h2')).some(
+        (node) => (node.textContent ?? '').trim() === 'Tornei recenti'
+      );
+      const names = Array.from(document.querySelectorAll('p')).map((node) =>
+        (node.textContent ?? '').trim()
+      );
+      return heading && names.includes('Smoke Individuale Offline') && names.includes('Smoke Squadre Offline');
+    })()`,
+    (value) => value === true,
+    15_000
+  )
+  const before = await callApi(admin, 'preferences.get')
+  assert(
+    before?.ok === true &&
+      before.data.recentTournaments.some((entry) => entry.name === 'Smoke Squadre Offline'),
+    'recent list contains the team tournament before UI removal'
+  )
+  const removedId = before.data.recentTournaments.find(
+    (entry) => entry.name === 'Smoke Squadre Offline'
+  ).id
+
+  await clickRecentRowButton(admin, 'Smoke Squadre Offline', 'Rimuovi dai recenti')
+  await waitForValue(
+    admin,
+    `(() => {
+      const names = Array.from(document.querySelectorAll('p')).map((node) =>
+        (node.textContent ?? '').trim()
+      );
+      return names.includes('Smoke Individuale Offline') && !names.includes('Smoke Squadre Offline');
+    })()`,
+    (value) => value === true,
+    15_000
+  )
+  assert(
+    admin.dialogs.some(
+      (dialog) => dialog.message === 'Rimuovere il torneo dai recenti? Il file non viene eliminato.'
+    ),
+    'removing a recent tournament showed the Italian confirmation message'
+  )
+  const after = await callApi(admin, 'preferences.get')
+  assert(
+    after?.ok === true &&
+      !after.data.recentTournaments.some((entry) => entry.id === removedId) &&
+      after.data.recentTournaments.some((entry) => entry.name === 'Smoke Individuale Offline'),
+    'recent removal updates preferences while preserving other recent entries'
+  )
+  const teamDbPath = join(dataDir, 'squadre.db')
+  assert(
+    existsSync(teamDbPath) && statSync(teamDbPath).size > 0,
+    'removing the recent entry leaves its .db file on disk'
+  )
+  const database = new Database(teamDbPath, { readonly: true })
+  try {
+    assert(
+      String(database.pragma('quick_check', { simple: true })).toLowerCase() === 'ok' &&
+        Number(database.prepare('SELECT COUNT(*) AS count FROM players').get().count) === 28,
+      'removed-from-recent tournament database remains readable and intact'
+    )
+  } finally {
+    database.close()
+  }
+  const storedPreferences = JSON.parse(
+    readFileSync(join(userData, 'preferences.json'), 'utf8')
+  )
+  assert(
+    !storedPreferences.recentTournaments.some((entry) => entry.id === removedId),
+    'preferences.json is rewritten on disk without the removed recent entry'
+  )
 }
 
 async function launchPackaged() {
@@ -747,6 +1607,8 @@ async function runIndividualFlow(admin) {
     backupCheck.close()
   }
 
+  await verifyBackupDeleteUi(admin)
+
   // Projector window in packaged mode: loads projector.html/preload from the asar.
   const projectorUpdate = await callApi(admin, 'projector.update', [
     {
@@ -915,6 +1777,8 @@ async function runIndividualFlow(admin) {
     'standings recomputed from restored source results'
   )
 
+  await verifyIndividualAuditUi(admin)
+
   assert(admin.errors.length === 0, `packaged admin renderer has zero console/runtime errors (${admin.errors.length})`)
 
   const closed = await callApi(admin, 'tournament.close')
@@ -1006,6 +1870,13 @@ async function runTeamFlow(admin) {
     stateGenerated?.ok === true && stateGenerated.data.detail.matches.length === 2,
     'team round 1 has two matches'
   )
+
+  await verifyTeamDraftPairingEditorUi(
+    admin,
+    stateGenerated.data.detail.matches,
+    teamNames
+  )
+
   const firstMatch = stateGenerated.data.detail.matches[0]
   assert(firstMatch.games.length === 6, 'team match contains all 6 board games')
 
@@ -1112,6 +1983,8 @@ async function runTeamFlow(admin) {
     teamStandings.rows[0].scoreX2 === 4,
     'team match winner has 2 match points (4 half-points)'
   )
+
+  await verifyTeamAuditUi(admin)
 
   const teamPdf = join(exportDir, 'squadre-pairings.pdf')
   const exportedTeamPdf = await callApiWithDialog(
@@ -1263,6 +2136,11 @@ async function main() {
 
   const restartedAdmin = await launchPackaged()
   await runRestartPersistence(restartedAdmin, individual, team)
+  await verifyRemoveRecentUi(restartedAdmin)
+  assert(
+    restartedAdmin.errors.length === 0,
+    'packaged renderer after restart has zero console/runtime errors'
+  )
   await closeAppGracefully(restartedAdmin)
   await stopChild()
 

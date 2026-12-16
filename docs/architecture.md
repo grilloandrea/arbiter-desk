@@ -383,6 +383,13 @@ renamed into the destination chosen through the native save dialog.
   fields). UUIDs, raw action codes and the parsed payload appear only inside a technical
   `<details>` element. Previous/next pagination exposes `from–to of total`; loading, empty and
   error states follow the other panels. The panel has no edit, delete or re-run controls.
+- `BackupsPanel` (`Copie di sicurezza`) creates and restores verified backups through the typed
+  bridge and exposes **Elimina** for a single listed app backup after an Italian confirmation;
+  after deletion it reloads the list while the active database/revision stay untouched.
+  `HomeDashboard` exposes **Rimuovi dai recenti** for each recent entry (including missing
+  files), which calls `preferences:removeRecent` and refreshes the list without touching the
+  `.db` file. The same shell includes no technology metadata in the normal view; technical
+  diagnostics live behind **Info tecniche** / **Info turno** modals and `<details>` blocks.
 - `preferences.json` in `userData` stores recents and last directories. Tournament data stays
   in the individual SQLite file. In packaged builds `userData` is
   `%APPDATA%\ArbiterDesk`, writable without administrator rights.

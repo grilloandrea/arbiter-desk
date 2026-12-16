@@ -63,13 +63,19 @@ single network request.
 - Local CSV/XLSX import with Italian/English header aliases, preview, duplicate strategy and row
   error reporting; XLSX formulas/macros/VBA are never executed.
 - Verified Online Backup snapshots in `backups/` next to the tournament `.db`, rotation of
-  app-created backups only, restore with re-verification and audit entry.
+  app-created backups only, restore with re-verification and audit entry, and safe deletion of
+  a single app-created backup from **Copie di sicurezza** (confirmation, strict file-name
+  containment, own sidecars only, active database untouched).
 - Versioned JSON portability (`arbiterdesk-tournament` schema v1) and `.db` import/export.
 - Recent-tournament list cleanup: remove an entry (including one with a missing file) without
   deleting or altering the tournament `.db`.
 - Audit log and monotonic revision counter for every mutation; single-writer command queue.
 - Read-only **Attività** workspace tab to inspect the append-only audit log with Italian action
   labels, entity names, technical details, pagination and total count.
+- Full draft pairing editor in **Turni** (`Modifica abbinamenti`) for unpublished drafts, with
+  valid table swaps, local duplicate/self-pairing validation, manual-origin persistence and
+  restore of the original draft; the packaged offline smoke drives these CRUD flows through
+  the real UI in addition to the existing round, projector and PDF checks.
 
 ## Quick start (developers)
 

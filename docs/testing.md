@@ -287,6 +287,23 @@ path is used.
     `window.arbiterDesk`/Node globals, CSP, local file:// stylesheets/fonts, filtered standings
     header with absolute position, zero console errors, and persisted
     `userData/projector.json` theme/view/filter;
+  - exercises the CRUD audit flows through the real packaged renderer UI: **Copie di sicurezza**
+    creates an extra manual backup via **Crea copia di sicurezza**, deletes only that row via
+    **Elimina** (accepting the native JS confirmation), verifies the file and sidecars disappear,
+    all previously listed backups and the active tournament remain intact, and the IPC backup
+    list matches; **Attività** on the individual tournament shows all 20 recorded operations
+    (newest `Torneo ripristinato da una copia` first) with Italian action labels and revision
+    badges, expands `Dettagli tecnici` to confirm UUIDs/codes/payload stay hidden behind the
+    closed details element, and leaves audit total/revision unchanged;
+  - on the team `DRAFT` round the **Modifica abbinamenti** modal opens from **Turno 1 · Bozza**
+    with four `TPN · name` team selects and no UUIDs; swapping the home teams between the two
+    tables via the UI select controls saves and persists manual origin (`origin = MANUAL`,
+    `isManual = true`); a duplicate participant edit is blocked locally with the Italian message
+    (`Tavolo 2: il partecipante compare già al tavolo 1.`) while the modal stays open and
+    revision/matches/audit stay unchanged; cancelling, reopening and restoring the original
+    pairings through the UI keeps manual origin; **Attività** then shows 53 entries with 50 on
+    page 1, Italian labels including `Abbinamenti aggiornati`, and **Successiva**/**Precedente**
+    navigate to the remaining 3 oldest rows (including `Torneo creato`) read-only;
   - exports all five individual PDF kinds (roster, pairings, score sheets, filtered standings,
     landscape crosstable) and a team pairings PDF through hidden `PRINT` page + native save
     dialogs; checks `%PDF-`, size > 1000 bytes and A4 landscape MediaBox for crosstable;
@@ -295,15 +312,21 @@ path is used.
     the earlier manual backup and verifies round 1 is completed with the original result and
     standings recomputed; closes the tournament;
   - creates a team tournament with `boardsPerTeam = 6` (B > 4) and four teams of 7 players
-    (reserve), saves a lineup including the reserve, checks reserve on board 6 with home/away
-    board-colour parity, inverts the team match (home/away and all 6 board colours swap),
-    publishes, enters board results, completes round 1, verifies 4 team standings rows, match
-    points and tie-breaks, and exports a team PDF;
+    (reserve), runs the UI draft pairing editor checks above, saves a lineup including the
+    reserve, checks reserve on board 6 with home/away board-colour parity, inverts the team
+    match (home/away and all 6 board colours swap), publishes, enters board results, completes
+    round 1, verifies 4 team standings rows, match points and tie-breaks, checks team
+    **Attività** pagination (53 entries, 50 on page 1, 3 oldest on page 2) and exports a team
+    PDF;
   - closes the app gracefully, relaunches with the same temp `userData`, reopens both
     tournaments from persisted recent ids, verifies round/results/standings/team B=6/28 players
-    and projector.json persisted across restart, and checks Main logs have no
-    `ERR_FILE_NOT_FOUND`, `NODE_MODULE_VERSION`/ABI mismatch, module/load failures or remote
-    HTTP(S) lines; asserts no `.db/.db-wal/.db-shm` appeared under `release/win-unpacked`;
+    and projector.json persisted across restart; closes the team tournament and removes it
+    from the recent list via **Rimuovi dai recenti** on the dashboard (accepting the native JS
+    confirmation), verifies only that entry disappears from UI and `preferences.json` while
+    `squadre.db` remains on disk, passes `quick_check` and still contains 28 players; checks Main
+    logs have no `ERR_FILE_NOT_FOUND`, `NODE_MODULE_VERSION`/ABI mismatch, module/load failures
+    or remote HTTP(S) lines; asserts no `.db/.db-wal/.db-shm` appeared under
+    `release/win-unpacked`;
   - all generated DBs, PDFs, JSON, backups, harness files and temp userData/preferences are
     deleted in `finally`; nothing is left in the repository.
 - `npm run dist` generates (but does not commit) `release/ArbiterDesk-Setup-0.1.0-x64.exe` and
@@ -320,8 +343,10 @@ path is used.
   exclude inactive, withdrawn, paused and future-entry participants, requested-bye options use
   paused participants, and labels show TPN + name without UUIDs.
 - Round-manager integration tests continue to cover backend structural validation, manual
-  rematches as warnings, colour inversion, snapshots and revision guards; the packaged
-  end-to-end UI flow for this modal is verified in the final CRUD smoke step.
+  rematches as warnings, colour inversion, snapshots and revision guards; `npm run
+  smoke:packaged` verifies the modal end to end in the packaged renderer (valid UI swap,
+  manual persistence, invalid duplicate blocked locally without commit, restored state and
+  `Abbinamenti aggiornati` visible in **Attività**).
 
 ## 5. Smoke test guarantee
 
@@ -473,3 +498,30 @@ pairing input. Runtime verification loads the built Electron renderer via CDP, o
 tournament through `tournament.openRecent`, generates a round through the built worker,
 publishes it, enters a result and renders the Turni/Classifica tabs. It confirms zero console
 errors, `connect-src 'none'`, local fonts and no `require`/`process`/`Buffer` in the renderer.
+
+## 12. CRUD audit completion acceptance
+
+```bash
+npm run typecheck
+npm test
+npm run build
+npm run smoke:main
+npm run smoke:rounds
+npm run smoke:step6
+npm run dist
+npm run smoke:packaged
+```
+
+Actual results: `typecheck` passed; `npm test` passed **34 files / 249 tests**; `build` passed;
+`smoke:main` passed; `smoke:rounds` passed **18 tests**; `smoke:step6` passed with 17 PDFs
+(2,273,438 bytes); `dist` produced `release/ArbiterDesk-Setup-0.1.0-x64.exe` (140,350,844 bytes)
+and `release/ArbiterDesk-Portable-0.1.0-x64.exe` (126,385,600 bytes) via the verified Node-API
+prebuild fallback; `smoke:packaged` passed all existing offline/CSP/role/PDF/restart checks plus
+the new UI checks described in section 4 (backup deletion, individual/team **Attività** with
+pagination and hidden technical details, **Modifica abbinamenti** valid swap, invalid duplicate
+rejection and manual-origin restore, dashboard **Rimuovi dai recenti** preserving the `.db`). Screenshots
+`docs/screenshots/admin-rounds.png` and `docs/screenshots/projector-pairings.png` were
+recaptured from the new packaged build importing `examples/demo-tournament.json` with a temp
+harness outside the repository, which was removed afterwards. Remaining manual checks: NSIS
+install/uninstall click-through, portable one-file desktop launch, physical second-monitor
+fullscreen placement and human visual inspection of printed PDFs.

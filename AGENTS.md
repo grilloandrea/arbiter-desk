@@ -11,12 +11,13 @@ VegaTeam, and must not use their proprietary code or assets.
 
 Repository: `arbiter-desk`
 
-Current status: **Step 7 complete.** The pure pairing and standings engines, SQLite migration,
+Current status: **Step 7 + CRUD audit complete.** The pure pairing and standings engines, SQLite migration,
 Main services, secure IPC, dashboard, roster/team management, CSV/XLSX import, backups,
-portability, the operational round manager, the read-only synchronized projector window,
-native A4 PDF documents (roster, pairings, score sheets, standings, crosstable), Windows
-electron-builder packaging (NSIS per-user + portable, unpacked native/worker paths), offline
-packaged smoke and portfolio documentation are implemented and tested.
+portability, the operational round manager (including full draft pairing editor), the read-only
+**Attività** audit log, the read-only synchronized projector window, native A4 PDF documents
+(roster, pairings, score sheets, standings, crosstable), Windows electron-builder packaging
+(NSIS per-user + portable, unpacked native/worker paths), offline packaged smoke covering the
+CRUD UI flows and portfolio documentation are implemented and tested.
 
 ## 2. Non-negotiable constraints
 
@@ -1073,7 +1074,73 @@ Only mark a step complete after its verification commands pass.
   tests; `npm run build` passed; `npm run smoke:main` passed (pragmas and round trip);
   `npm run smoke:rounds` passed (18 tests). `docs/rules.md`, `docs/architecture.md`,
   `docs/testing.md`, `README.md` and `AGENTS.md` updated.
-- Still pending: end-to-end packaged UI verification, screenshots and release rebuild.
+- End-to-end packaged UI verification remains required for the new CRUD flows and is tracked
+  as the final Step 5 verification task.
+
+### CRUD and audit completion (final verification)
+
+- Added real packaged-UI checks to `scripts/smoke-packaged.mjs` without removing or weakening any
+  existing assertion:
+  - **Copie di sicurezza**: after the existing manual backup, creates an extra copy via **Crea
+    copia di sicurezza**, verifies the new `.db` on disk, deletes only that row via **Elimina**
+    (real CDP `Page.javascriptDialogOpening` acceptance of `Eliminare questa copia? Il torneo
+    attuale non cambia.`), and verifies the file/sidecars are gone, every previously listed
+    backup still exists, `backups.list` matches, and the open tournament still has completed
+    round 2 with 16 half-points.
+  - **Attività (individual)**: opens the tab through UI, verifies all 20 recorded operations
+    after restore on one page (newest `Torneo ripristinato da una copia` first, then Italian
+    labels including `Torneo creato`, `Giocatore aggiunto`, `Importazione degli iscritti
+    completata`, `Stato del torneo aggiornato`, `Turno generato`, `Turno pubblicato`, `Risultato
+    inserito`, `Turno concluso`), Italian `Revisione` badges, no raw UUID/action code/JSON in
+    the main view; expands `Dettagli tecnici` to prove raw IDs/codes/payload exist only inside
+    the details element and confirms pagination/read leaves total and revision unchanged.
+  - **Modifica abbinamenti (team DRAFT)**: waits for `Turno 1 · Bozza` with enabled **Modifica
+    abbinamenti**, opens the modal (4 selects, all options `TPN · name` for the four teams, no
+    UUIDs), swaps the two home teams between tables via the real selects, saves through **Salva
+    abbinamenti**, verifies persisted pairings plus `origin = MANUAL`/`isManual = true` on all
+    matches. Reopens from the persisted manual draft, sets a duplicate participant, saves and
+    verifies the modal stays open with `Tavolo 2: il partecipante compare già al tavolo 1.`
+    while revision/matches/audit are unchanged; cancels, reopens, restores the original
+    pairings via UI while manual origin remains recorded. This precedes and preserves all
+    existing lineup/inversion/publish/result checks.
+  - **Attività (team pagination)**: opens the tab, verifies 53 audit entries with 50 on page 1
+    (Italian labels including `Abbinamenti aggiornati`, `Formazione salvata`, `Colori
+    dell’incontro invertiti`, `Risultato di scacchiera inserito`), clicks **Successiva** to the
+    3 oldest rows on page 2 (including `Torneo creato`), verifies buttons/disabled states and
+    clicks **Precedente** back to page 1; total/revision unchanged.
+  - **Rimuovi dai recenti**: after the existing restart persistence assertions, closes the team
+    tournament, waits for the dashboard recent list, clicks **Rimuovi dai recenti** on the team
+    row (confirmation `Rimuovere il torneo dai recenti? Il file non viene eliminato.`), verifies
+    UI/`preferences.json` drop only that entry while the individual entry stays, and `squadre.db`
+    still exists and passes `quick_check` with 28 players; renderer errors remain zero.
+- Actual command results (this execution):
+  - `npm run typecheck` — passed.
+  - `npm test` — passed: **34 files, 249 tests**.
+  - `npm run build` — passed (Main/worker/Swiss chunk, self-contained preloads, renderer pages
+    and local fonts).
+  - `npm run smoke:main` — passed (pragmas, WAL/FULL/busy timeout and round trip).
+  - `npm run smoke:rounds` — passed: **18 tests**.
+  - `npm run smoke:step6` — passed: 17 PDFs (2,273,438 bytes), projector runtime/sync/security.
+  - `npm run dist` — passed via verified Node-API prebuild fallback (no Visual Studio):
+    `release/ArbiterDesk-Setup-0.1.0-x64.exe` **140,350,844 bytes**,
+    `release/ArbiterDesk-Portable-0.1.0-x64.exe` **126,385,600 bytes** (unsigned, untracked).
+  - `npm run smoke:packaged` — passed against `release/win-unpacked/ArbiterDesk.exe`: all
+    existing offline/CSP/role/PDF/restart checks plus the new UI flows above; PDFs: roster
+    48,872 B, pairings 34,415 B, scoresheets 75,604 B, standings 54,433 B, crosstable 66,012 B,
+    team-pairings 52,139 B; zero console/runtime errors; zero remote requests; main logs clean;
+    all temp artifacts removed.
+- Screenshots recaptured from the new packaged build importing `examples/demo-tournament.json`
+  with a temporary Node/PowerShell harness outside the repository (removed afterwards):
+  `docs/screenshots/admin-rounds.png` (1440×1000, current UI with **Attività** tab and Italian
+  labels) and `docs/screenshots/projector-pairings.png` (1440×900, dark pairings round 2).
+  No raw rulesets/hashes/IDs/paths were visible in either screenshot text audit.
+- Documentation updated: `AGENTS.md`, `README.md`, `docs/ipc.md`, `docs/architecture.md`,
+  `docs/rules.md`, `docs/testing.md`. No changes to `src/core/`, schema/migrations, IPC
+  contracts or dependencies.
+- Remaining manual desktop checks (not automated): NSIS install/uninstall click-through,
+  launching the portable one-file executable on a desktop, physical second-monitor fullscreen
+  placement, human visual inspection of printed PDFs. GitHub Actions workflow still awaits
+  observation on a hosted runner after push.
 
 ## 12. Build workflow (every step 2-7)
 
@@ -1099,7 +1166,12 @@ Only mark a step complete after its verification commands pass.
   printed PDFs is also recommended (automated checks cover A4/page count/fonts/text/overflow).
 - `npm run smoke:packaged` targets `release/win-unpacked/ArbiterDesk.exe` (the packaged app
   produced by `npm run dist`/`electron-builder --dir`), not an installed copy; it uses a
-  temporary `userData`, temp databases/PDFs/JSON/backups and cleans everything afterwards.
+  temporary `userData`, temp databases/PDFs/JSON/backups and cleans everything afterwards. It
+  now also drives the CRUD UI flows (**Copie di sicurezza** delete, **Attività** with
+  pagination/technical details, **Modifica abbinamenti** swap/invalid-duplicate/restore,
+  dashboard **Rimuovi dai recenti**) through CDP with real JS confirmations and Italian UI
+  labels. Native Win32 dialog activation can occasionally need a retry on an unattended
+  desktop; the final run passed end to end.
 - Electron-builder adds development advisories (`13 vulnerabilities (11 moderate, 2 high)` in
   the current npm tree); the production advisory remains `xlsx@0.18.5` (see below). No secrets
   or credentials are stored in the repository; CI uses read-only permissions and no publish.

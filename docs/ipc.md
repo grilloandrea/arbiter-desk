@@ -318,7 +318,11 @@ Protocol against the real `window.arbiterDesk` bridge and native Win32 Save/Open
 (foreground activation + clipboard/SendKeys). It verifies role isolation and production CSP/offline assets on the admin and
 projector windows, `app:health` unpacked native/worker paths, tournament creation, CSV import,
 Swiss rounds through the unpacked worker, results/standings/tie-breaks, team lineups with
-reserves and inversion, PDF/JSON exports, backup creation/restore, reopening a historical
-result, restart persistence and recent-file behaviour. Renderer requests/resources are
-asserted to be `file://` only with zero HTTP(S)/WebSocket traffic; Main logs are scanned for
-`ERR_FILE_NOT_FOUND`, ABI mismatch and load failures. See `docs/testing.md` for details.
+reserves and inversion, PDF/JSON exports, backup creation/restore/safe deletion through the
+real **Copie di sicurezza** UI, the **Attività** read-only log with pagination and hidden
+technical details, the **Modifica abbinamenti** draft editor (valid swap, local duplicate
+rejection, manual origin, restore), team audit pagination, restart persistence and removal of
+a recent entry through the dashboard without deleting its `.db` file. Renderer
+requests/resources are asserted to be `file://` only with zero HTTP(S)/WebSocket traffic; Main
+logs are scanned for `ERR_FILE_NOT_FOUND`, ABI mismatch and load failures. See
+`docs/testing.md` for details.
