@@ -152,6 +152,13 @@ export function registerIpcRouter(
     })
   )
 
+  ipcMain.handle(IPC_CHANNELS.preferencesRemoveRecent, (event, recentId: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return preferences.removeRecent(validateId(recentId, 'recentId'))
+    })
+  )
+
   ipcMain.handle(IPC_CHANNELS.tournamentCreate, (event, settingsValue: unknown) =>
     respond(async () => {
       admin(event.sender)

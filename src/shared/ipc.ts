@@ -19,6 +19,7 @@ import type {
   MutationResult,
   PlayerDraft,
   PlayerUpdateInput,
+  RemoveRecentResult,
   ReorderInput,
   RoundManagerState,
   RoundResultInput,
@@ -51,6 +52,7 @@ import type {
 export const IPC_CHANNELS = {
   health: 'app:health',
   preferencesGet: 'preferences:get',
+  preferencesRemoveRecent: 'preferences:removeRecent',
   tournamentCreate: 'tournament:create',
   tournamentOpenDialog: 'tournament:openDialog',
   tournamentOpenRecent: 'tournament:openRecent',
@@ -139,6 +141,9 @@ export interface ArbiterDeskApi {
   ) => () => void
   readonly preferences: {
     readonly get: () => Promise<IpcResponse<AppPreferences>>
+    readonly removeRecent: (
+      recentId: string
+    ) => Promise<IpcResponse<RemoveRecentResult>>
   }
   readonly tournament: {
     readonly create: (

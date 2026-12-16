@@ -158,6 +158,9 @@ path is used.
   unique/foreign-key constraints, revision/audit rollback.
 - `tournamentService.test.ts`: create/settings/status transitions, audit trail, preferences,
   events after commit, no event on failure, close/reopen recent.
+- `preferences.test.ts`: removes only the selected recent entry, preserves other entries and
+  last/export/import directories, leaves the tournament `.db` intact, treats unknown ids as a
+  no-op without rewriting `preferences.json`, and removes entries whose file is missing.
 - `playersTeams.test.ts`: individual TPN assignment, full player fields, duplicate TPN, roster
   order, average Elo from first B active players, transfer confirmation/snapshot, TPN lock,
   game-history deletion block, team deletion block.
@@ -166,7 +169,9 @@ path is used.
 - `import.test.ts`: Italian and English CSV headers, XLSX values, invalid rows, SKIP/UPDATE/
   CREATE duplicate strategies, all-invalid no-op.
 - `trustedSenders.test.ts` and `ipcValidation.test.ts`: ADMIN/PROJECTOR/PRINT roles, DTO
-  checks, tie-break validation and plain-file-name restrictions.
+  checks, tie-break validation and plain-file-name restrictions. The IPC role guard also proves
+  `preferences:removeRecent` is `FORBIDDEN` for `PROJECTOR` and untrusted windows while ADMIN
+  reaches the no-op service result.
 - All integration tests create their databases under `os.tmpdir()` and remove them afterwards;
   nothing is written inside the repository.
 

@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path'
 import type {
   AppPreferences,
   RecentTournament,
+  RemoveRecentResult,
   TournamentRecord,
   TournamentStatus
 } from '../../shared/domain'
@@ -124,6 +125,18 @@ export class PreferencesService {
       lastExportDirectory: stored.lastExportDirectory,
       lastImportDirectory: stored.lastImportDirectory
     }
+  }
+
+  removeRecent(recentId: string): RemoveRecentResult {
+    const stored = this.read()
+    const remaining = stored.recentTournaments.filter((recent) => recent.id !== recentId)
+
+    if (remaining.length === stored.recentTournaments.length) {
+      return { removed: false }
+    }
+
+    this.write({ ...stored, recentTournaments: remaining })
+    return { removed: true }
   }
 
   findRecent(recentId: string): RecentTournament | null {

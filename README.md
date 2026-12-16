@@ -62,6 +62,8 @@ single network request.
 - Verified Online Backup snapshots in `backups/` next to the tournament `.db`, rotation of
   app-created backups only, restore with re-verification and audit entry.
 - Versioned JSON portability (`arbiterdesk-tournament` schema v1) and `.db` import/export.
+- Recent-tournament list cleanup: remove an entry (including one with a missing file) without
+  deleting or altering the tournament `.db`.
 - Audit log and monotonic revision counter for every mutation; single-writer command queue.
 
 ## Quick start (developers)
@@ -164,7 +166,8 @@ secrets or credentials).
    default), view, round, theme and optional auto-scroll. Click **Stampe e PDF** for native A4
    documents.
 6. Use **Backup** to create/restore verified snapshots, export `.db`/JSON and keep a copy of the
-   `.db` or JSON outside the machine if desired.
+   `.db` or JSON outside the machine if desired. In **Tornei recenti**, **Rimuovi dai recenti**
+   cleans the recent list without deleting the tournament file.
 
 No Internet connection is needed at any point after installation. The production renderer CSP
 sets `connect-src 'none'` and the Electron session blocks every HTTP(S)/WebSocket request.

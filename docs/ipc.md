@@ -25,6 +25,7 @@
 |---|---|---|---|---|
 | `app:health` | invoke | trusted | — | `HealthInfo` |
 | `preferences:get` | invoke | trusted | — | `IpcResponse<AppPreferences>` |
+| `preferences:removeRecent` | invoke | admin | `recentId` | `IpcResponse<RemoveRecentResult>` |
 | `tournament:create` | invoke | admin | `TournamentSettingsInput` | `IpcResponse<TournamentSnapshot \| null>` |
 | `tournament:openDialog` | invoke | admin | — | `IpcResponse<TournamentSnapshot \| null>` |
 | `tournament:openRecent` | invoke | admin | `recentId` | `IpcResponse<TournamentSnapshot \| null>` |
@@ -268,6 +269,9 @@ Validation and domain errors carry stable codes such as `INVALID_INPUT`, `DUPLIC
   not exposed.
 - `tournament:openRecent` accepts only an opaque recent id from `userData/preferences.json`;
   the path never comes from the renderer.
+- `preferences:removeRecent` accepts only that opaque recent id and atomically rewrites
+  `preferences.json` without the selected entry. It never opens, moves or deletes the tournament
+  file and preserves all other entries and last-directory preferences.
 - `backup:restore` accepts a plain backup file name, validates the strict
   `arbiterdesk-*.db` pattern and resolves it inside the tournament `backups/` directory.
 

@@ -103,6 +103,29 @@ describe('IPC window role enforcement', () => {
     expect(adminProjectorControl.ok).toBe(false)
     expect(adminProjectorControl.error.code).toBe('FORBIDDEN')
 
+    const projectorRemoveRecent = await invoke(
+      IPC_CHANNELS.preferencesRemoveRecent,
+      projector,
+      'recent-id'
+    )
+    expect(projectorRemoveRecent.ok).toBe(false)
+    expect(projectorRemoveRecent.error.code).toBe('FORBIDDEN')
+
+    const untrustedRemoveRecent = await invoke(
+      IPC_CHANNELS.preferencesRemoveRecent,
+      untrusted,
+      'recent-id'
+    )
+    expect(untrustedRemoveRecent.ok).toBe(false)
+    expect(untrustedRemoveRecent.error.code).toBe('FORBIDDEN')
+
+    const adminRemoveRecent = await invoke(
+      IPC_CHANNELS.preferencesRemoveRecent,
+      admin,
+      'recent-id'
+    )
+    expect(adminRemoveRecent).toEqual({ ok: true, data: { removed: false } })
+
     const projectorOpen = await invoke(IPC_CHANNELS.projectorOpen, projector)
     expect(projectorOpen.ok).toBe(false)
     expect(projectorOpen.error.code).toBe('FORBIDDEN')

@@ -171,6 +171,10 @@ export interface AppPreferences {
   readonly lastImportDirectory: string | null
 }
 
+export interface RemoveRecentResult {
+  readonly removed: boolean
+}
+
 export interface PlayerDraft {
   readonly firstName: string
   readonly lastName: string

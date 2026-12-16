@@ -1,4 +1,4 @@
-import { ArchiveRestore, CalendarDays, Copy, FileJson, FolderOpen, Plus, Users } from 'lucide-react'
+import { ArchiveRestore, CalendarDays, Copy, FileJson, FolderOpen, Plus, Trash2, Users } from 'lucide-react'
 import { useState } from 'react'
 import type {
   AppPreferences,
@@ -70,6 +70,23 @@ export function HomeDashboard({
       }
 
       await onRefresh()
+    })
+  }
+
+  const removeRecent = async (recentId: string): Promise<void> => {
+    if (
+      !window.confirm('Rimuovere il torneo dai recenti? Il file non viene eliminato.')
+    ) {
+      return
+    }
+
+    await run(async () => {
+      const result = unwrap(await window.arbiterDesk.preferences.removeRecent(recentId))
+      await onRefresh()
+
+      if (result.removed) {
+        setNotice('Torneo rimosso dai recenti.')
+      }
     })
   }
 
@@ -204,6 +221,15 @@ export function HomeDashboard({
                     >
                       <Copy size={14} />
                       Duplica
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      onClick={() => void removeRecent(recent.id)}
+                      disabled={busy}
+                      title="Rimuove il torneo solo da questo elenco"
+                    >
+                      <Trash2 size={14} />
+                      Rimuovi dai recenti
                     </Button>
                   </div>
                 </div>

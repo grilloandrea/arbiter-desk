@@ -23,6 +23,7 @@ import type {
   MutationResult,
   PlayerDraft,
   PlayerUpdateInput,
+  RemoveRecentResult,
   ReorderInput,
   RoundManagerState,
   RoundResultInput,
@@ -61,7 +62,9 @@ const api: ArbiterDeskApi = {
     }
   },
   preferences: {
-    get: () => invoke<AppPreferences>(IPC_CHANNELS.preferencesGet)
+    get: () => invoke<AppPreferences>(IPC_CHANNELS.preferencesGet),
+    removeRecent: (recentId: string) =>
+      invoke<RemoveRecentResult>(IPC_CHANNELS.preferencesRemoveRecent, recentId)
   },
   tournament: {
     create: (settings: TournamentSettingsInput) =>

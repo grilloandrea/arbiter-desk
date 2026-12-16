@@ -959,6 +959,25 @@ Only mark a step complete after its verification commands pass.
 - Manual checks still recommended: NSIS install/uninstall click-through, portable desktop launch,
   physical second-monitor fullscreen placement and human inspection of printed PDFs.
 
+### CRUD audit — Step 1: recent tournament removal
+
+- Added `PreferencesService.removeRecent(recentId)` (atomic rewrite of `preferences.json`,
+  removes only the selected entry, preserves other entries and last directories, no-op with
+  `{ removed: false }` for an unknown id) and shared `RemoveRecentResult`.
+- Added ADMIN-only IPC channel `preferences:removeRecent` with `validateId` and typed
+  `preferences.removeRecent(recentId)` in the preload bridge. No tournament file is opened,
+  renamed or deleted.
+- Home dashboard: discrete **Rimuovi dai recenti** action (also available for missing files)
+  with confirmation “Rimuovere il torneo dai recenti? Il file non viene eliminato.”; preferences
+  and list refresh after success.
+- Tests added in `tests/integration/preferences.test.ts` (single-entry removal, preserved list
+  and directories, file still present, unknown id no-op, missing file removal) and
+  `tests/integration/ipcRoleGuard.test.ts` (PROJECTOR/untrusted `FORBIDDEN`, ADMIN route).
+- Verification (actual): `npm run typecheck` passed; `npm test` passed with 32 files / 235 tests;
+  `npm run build` passed. `docs/ipc.md`, `docs/testing.md`, `README.md` and `AGENTS.md` updated.
+- Still pending from the CRUD plan: backup deletion, activity log, full draft pairing editor,
+  end-to-end packaged smoke for those flows.
+
 ## 12. Build workflow (every step 2-7)
 
 1. Read `AGENTS.md` and the relevant docs.
