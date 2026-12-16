@@ -150,6 +150,22 @@ describe('IPC window role enforcement', () => {
     expect(adminDeleteBackup.ok).toBe(false)
     expect(adminDeleteBackup.error.code).toBe('NO_TOURNAMENT')
 
+    const projectorAudit = await invoke(IPC_CHANNELS.auditList, projector, {})
+    expect(projectorAudit.ok).toBe(false)
+    expect(projectorAudit.error.code).toBe('FORBIDDEN')
+
+    const untrustedAudit = await invoke(IPC_CHANNELS.auditList, untrusted, {})
+    expect(untrustedAudit.ok).toBe(false)
+    expect(untrustedAudit.error.code).toBe('FORBIDDEN')
+
+    const adminAudit = await invoke(IPC_CHANNELS.auditList, admin, {})
+    expect(adminAudit.ok).toBe(false)
+    expect(adminAudit.error.code).toBe('NO_TOURNAMENT')
+
+    const adminInvalidAudit = await invoke(IPC_CHANNELS.auditList, admin, { offset: -1 })
+    expect(adminInvalidAudit.ok).toBe(false)
+    expect(adminInvalidAudit.error.code).toBe('INVALID_INPUT')
+
     const projectorOpen = await invoke(IPC_CHANNELS.projectorOpen, projector)
     expect(projectorOpen.ok).toBe(false)
     expect(projectorOpen.error.code).toBe('FORBIDDEN')

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  auditActionLabel,
+  auditEntityLabel,
   backupReasonLabel,
   byeTypeLabel,
   duplicateStrategyLabel,
@@ -73,6 +75,120 @@ describe('presentation labels', () => {
     expect(tieBreakLabel('DE')).toBe('Scontro diretto')
     expect(tieBreakShortLabel('GP')).toBe('Scacchiere')
     expect(tieBreakShortLabel('BWG')).toBe('Vitt. Nero')
+  })
+
+  it('translates every emitted audit action and falls back neutrally', () => {
+    const actions = [
+      'TOURNAMENT_CREATED',
+      'TOURNAMENT_SETTINGS_UPDATED',
+      'TOURNAMENT_STATUS_CHANGED',
+      'DATABASE_RESTORED',
+      'DATABASE_IMPORTED',
+      'JSON_IMPORTED',
+      'MASS_IMPORT_COMMITTED',
+      'PLAYER_CREATED',
+      'PLAYER_UPDATED',
+      'PLAYER_TRANSFERRED',
+      'PLAYER_DELETED',
+      'PLAYERS_REORDERED',
+      'TEAM_CREATED',
+      'TEAM_UPDATED',
+      'TEAM_DELETED',
+      'TEAMS_REORDERED',
+      'ROUND_GENERATED',
+      'ROUND_REGENERATED',
+      'ROUND_PAIRINGS_UPDATED',
+      'ROUND_COLORS_INVERTED',
+      'ROUND_PUBLISHED',
+      'ROUND_COMPLETED',
+      'ROUND_REOPENED',
+      'ROUND_RESULT_CORRECTED',
+      'ROUND_RESULT_ENTERED',
+      'ROUND_BOARD_CORRECTED',
+      'ROUND_BOARD_ENTERED',
+      'ROUND_MATCH_FORFEIT',
+      'ROUND_MATCH_DOUBLE_FORFEIT',
+      'ROUND_LINEUPS_CORRECTED',
+      'ROUND_LINEUPS_UPDATED',
+      'ROUND_WARNING_ACKNOWLEDGED',
+      'AVAILABILITY_UPDATED'
+    ]
+
+    for (const action of actions) {
+      const label = auditActionLabel(action)
+      expect(label.length).toBeGreaterThan(0)
+      expect(label).not.toBe(action)
+      expect(label).not.toMatch(/[A-Z]{2,}_/)
+    }
+
+    expect(auditActionLabel('FUTURE_UNKNOWN_ACTION')).toBe('Operazione registrata')
+  })
+
+  it('resolves audit entities from snapshot names without exposing UUIDs', () => {
+    const context = {
+      players: [{ id: 'uuid-player-1', firstName: 'Mario', lastName: 'Rossi' }],
+      teams: [{ id: 'uuid-team-1', name: 'Squadra Alfa' }]
+    }
+
+    const playerLabel = auditEntityLabel(
+      { entityType: 'PLAYER', entityId: 'uuid-player-1', payload: {} },
+      context
+    )
+    expect(playerLabel).toBe('Giocatore · Mario Rossi')
+    expect(playerLabel).not.toContain('uuid-player-1')
+
+    const missingPlayer = auditEntityLabel(
+      { entityType: 'PLAYER', entityId: 'uuid-player-deleted', payload: {} },
+      context
+    )
+    expect(missingPlayer).toBe('Giocatore')
+    expect(missingPlayer).not.toContain('uuid')
+
+    expect(
+      auditEntityLabel(
+        { entityType: 'TEAM', entityId: 'uuid-team-1', payload: {} },
+        context
+      )
+    ).toBe('Squadra · Squadra Alfa')
+
+    expect(
+      auditEntityLabel(
+        { entityType: 'ROUND', entityId: 'uuid-round', payload: { roundNumber: 3 } },
+        context
+      )
+    ).toBe('Turno 3')
+    expect(
+      auditEntityLabel(
+        {
+          entityType: 'MATCH',
+          entityId: 'uuid-match',
+          payload: { roundNumber: 2, tableNumber: 4 }
+        },
+        context
+      )
+    ).toBe('Incontro · Turno 2, tavolo 4')
+    expect(
+      auditEntityLabel(
+        {
+          entityType: 'GAME',
+          entityId: 'uuid-game',
+          payload: { roundNumber: 2, tableNumber: 4, boardNumber: 1 }
+        },
+        context
+      )
+    ).toBe('Scacchiera · Turno 2, tavolo 4, scacchiera 1')
+    expect(
+      auditEntityLabel(
+        { entityType: 'PAIRING_WARNING', entityId: 'uuid-warning', payload: { roundNumber: 1 } },
+        context
+      )
+    ).toBe('Avviso · Turno 1')
+    expect(
+      auditEntityLabel({ entityType: 'TOURNAMENT', entityId: 'uuid-t', payload: {} }, context)
+    ).toBe('Torneo')
+    expect(
+      auditEntityLabel({ entityType: 'UNKNOWN', entityId: 'uuid-x', payload: {} }, context)
+    ).toBe('Elemento')
   })
 })
 

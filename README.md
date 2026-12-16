@@ -65,6 +65,8 @@ single network request.
 - Recent-tournament list cleanup: remove an entry (including one with a missing file) without
   deleting or altering the tournament `.db`.
 - Audit log and monotonic revision counter for every mutation; single-writer command queue.
+- Read-only **Attività** workspace tab to inspect the append-only audit log with Italian action
+  labels, entity names, technical details, pagination and total count.
 
 ## Quick start (developers)
 

@@ -775,3 +775,23 @@ message. They are visible in the UI, can be acknowledged, and never block public
 - Removing an entry from the recent-tournaments list is a preferences-only operation: it
   atomically rewrites `preferences.json`, preserves other entries and last directories, and
   never opens, renames or deletes the tournament file. It remains available for missing files.
+
+## 18. Activity log visibility rules (CRUD audit)
+
+- `audit_log` is append-only in the tournament file: one row is inserted per committed
+  mutation with the new revision, action, entity reference, payload and timestamp. No IPC
+  channel, service or UI action may update or delete an audit row or create an audit entry
+  outside a transaction.
+- The Admin can inspect the log through the read-only **Attività** tab (`audit:list`,
+  ADMIN-only). Reading uses `session.read`, does not change tournament data/revision, does not
+  append an audit entry and does not broadcast `tournament:updated`.
+- Entries are listed newest first (descending revision); a page defaults to 50 entries
+  (`limit` validated 1..200) and navigation by `offset` reaches every row. `total` reports the
+  complete count for the open tournament.
+- `payload_json` is deserialized defensively; malformed or missing JSON becomes `null` instead
+  of breaking the page. The UI must not show UUIDs, raw action codes or raw payload JSON in the
+  main row: it uses Italian action labels, snapshot-resolved player/team names and safe
+  round/table contexts, with technical identifiers and payload confined to a `<details>`
+  element. Unknown actions/entities use neutral Italian fallbacks.
+- The projector and print roles cannot read the activity log; any `audit:list` call from
+  `PROJECTOR`, `PRINT` or an untrusted sender is rejected with `FORBIDDEN`.

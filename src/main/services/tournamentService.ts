@@ -2,15 +2,19 @@ import { existsSync, statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { extname, resolve } from 'node:path'
 import Database from 'better-sqlite3'
-import type {
-  BackupFile,
-  CreateBackupInput,
-  DeleteBackupResult,
-  TournamentRecord,
-  TournamentSettingsInput,
-  TournamentSnapshot,
-  TournamentStatus,
-  TournamentUpdatedEvent
+import {
+  AUDIT_DEFAULT_LIMIT,
+  AUDIT_MAX_LIMIT,
+  type AuditListRequest,
+  type AuditListResult,
+  type BackupFile,
+  type CreateBackupInput,
+  type DeleteBackupResult,
+  type TournamentRecord,
+  type TournamentSettingsInput,
+  type TournamentSnapshot,
+  type TournamentStatus,
+  type TournamentUpdatedEvent
 } from '../../shared/domain'
 import {
   countRows,
@@ -18,6 +22,7 @@ import {
   updateTournamentSettings,
   updateTournamentStatus
 } from '../db/repositories/tournamentRepository'
+import { countAuditEntries, listAuditEntries } from '../db/repositories/auditRepository'
 import { recalculateAllTeamAverages } from '../db/repositories/teamRepository'
 import { AppError } from '../errors'
 import {
@@ -44,6 +49,24 @@ function ensureDbExtension(filePath: string): string {
 
 function ensureJsonExtension(filePath: string): string {
   return extname(filePath).toLowerCase() === '.json' ? filePath : `${filePath}.json`
+}
+
+function normalizeAuditPage(request: AuditListRequest): { offset: number; limit: number } {
+  const offset = request.offset ?? 0
+  const limit = request.limit ?? AUDIT_DEFAULT_LIMIT
+
+  if (!Number.isInteger(offset) || offset < 0) {
+    throw new AppError('INVALID_INPUT', 'offset must be a non-negative integer')
+  }
+
+  if (!Number.isInteger(limit) || limit < 1 || limit > AUDIT_MAX_LIMIT) {
+    throw new AppError(
+      'INVALID_INPUT',
+      `limit must be an integer between 1 and ${AUDIT_MAX_LIMIT}`
+    )
+  }
+
+  return { offset, limit }
 }
 
 function settingsFromRecord(record: TournamentRecord): TournamentSettingsInput {
@@ -306,6 +329,28 @@ export class TournamentService {
     }
 
     return listBackupFiles(filePath)
+  }
+
+  async listAudit(request: AuditListRequest = {}): Promise<AuditListResult> {
+    const { offset, limit } = normalizeAuditPage(request)
+
+    if (!this.session.isOpen) {
+      throw new AppError('NO_TOURNAMENT', 'No tournament is open')
+    }
+
+    return this.session.read((database) => {
+      const tournament = getTournament(database)
+      const total = countAuditEntries(database, tournament.id)
+      const entries = listAuditEntries(database, tournament.id, offset, limit)
+
+      return {
+        entries,
+        total,
+        offset,
+        limit,
+        revision: tournament.revision
+      }
+    })
   }
 
   async restoreBackup(fileName: string): Promise<TournamentSnapshot> {

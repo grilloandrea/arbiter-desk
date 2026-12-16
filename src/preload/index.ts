@@ -9,6 +9,8 @@ import {
 import type {
   AcknowledgeWarningInput,
   AppPreferences,
+  AuditListRequest,
+  AuditListResult,
   AvailabilityInput,
   BackupFile,
   BoardResultInput,
@@ -81,6 +83,10 @@ const api: ArbiterDeskApi = {
       invoke<MutationResult>(IPC_CHANNELS.tournamentUpdateSettings, settings),
     setStatus: (status: TournamentStatus) =>
       invoke<MutationResult>(IPC_CHANNELS.tournamentSetStatus, status)
+  },
+  audit: {
+    list: (request: AuditListRequest = {}) =>
+      invoke<AuditListResult>(IPC_CHANNELS.auditList, request)
   },
   players: {
     create: (draft: PlayerDraft) =>

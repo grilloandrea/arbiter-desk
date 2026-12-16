@@ -1,6 +1,8 @@
 import { AppError } from '../errors'
+import { AUDIT_DEFAULT_LIMIT, AUDIT_MAX_LIMIT } from '../../shared/domain'
 import type {
   AcknowledgeWarningInput,
+  AuditListRequest,
   AvailabilityAction,
   AvailabilityInput,
   BackupReason,
@@ -459,6 +461,24 @@ export function validateStatus(value: unknown): TournamentStatus {
   }
 
   return value
+}
+
+export function validateAuditListRequest(value: unknown): AuditListRequest {
+  if (value === undefined || value === null) {
+    return { offset: 0, limit: AUDIT_DEFAULT_LIMIT }
+  }
+
+  const input = record(value, 'auditList')
+  const offset =
+    input.offset === undefined || input.offset === null
+      ? 0
+      : integer(input.offset, 'offset', 0, Number.MAX_SAFE_INTEGER)
+  const limit =
+    input.limit === undefined || input.limit === null
+      ? AUDIT_DEFAULT_LIMIT
+      : integer(input.limit, 'limit', 1, AUDIT_MAX_LIMIT)
+
+  return { offset, limit }
 }
 
 export function validateId(value: unknown, label = 'id'): string {

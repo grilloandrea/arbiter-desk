@@ -5,6 +5,8 @@
 import type {
   AcknowledgeWarningInput,
   AppPreferences,
+  AuditListRequest,
+  AuditListResult,
   AvailabilityInput,
   BackupFile,
   BoardResultInput,
@@ -62,6 +64,7 @@ export const IPC_CHANNELS = {
   tournamentGetSnapshot: 'tournament:getSnapshot',
   tournamentUpdateSettings: 'tournament:updateSettings',
   tournamentSetStatus: 'tournament:setStatus',
+  auditList: 'audit:list',
   playerCreate: 'player:create',
   playerUpdate: 'player:update',
   playerDelete: 'player:delete',
@@ -166,6 +169,11 @@ export interface ArbiterDeskApi {
     readonly setStatus: (
       status: TournamentStatus
     ) => Promise<IpcResponse<MutationResult>>
+  }
+  readonly audit: {
+    readonly list: (
+      request?: AuditListRequest
+    ) => Promise<IpcResponse<AuditListResult>>
   }
   readonly players: {
     readonly create: (draft: PlayerDraft) => Promise<IpcResponse<MutationResult>>

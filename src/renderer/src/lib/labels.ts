@@ -1,4 +1,5 @@
 import type {
+  AuditEntryView,
   DuplicateStrategy,
   GameResult,
   InitialRankingRule,
@@ -59,6 +60,60 @@ const BACKUP_REASON: Readonly<Record<string, string>> = {
   BEFORE_IMPORT_JSON: 'Prima di importare un torneo'
 }
 
+const AUDIT_ACTION: Readonly<Record<string, string>> = {
+  TOURNAMENT_CREATED: 'Torneo creato',
+  TOURNAMENT_SETTINGS_UPDATED: 'Impostazioni del torneo aggiornate',
+  TOURNAMENT_STATUS_CHANGED: 'Stato del torneo aggiornato',
+  DATABASE_RESTORED: 'Torneo ripristinato da una copia',
+  DATABASE_IMPORTED: 'Torneo importato da file',
+  JSON_IMPORTED: 'Torneo importato da JSON',
+  MASS_IMPORT_COMMITTED: 'Importazione degli iscritti completata',
+  PLAYER_CREATED: 'Giocatore aggiunto',
+  PLAYER_UPDATED: 'Giocatore aggiornato',
+  PLAYER_TRANSFERRED: 'Giocatore trasferito di squadra',
+  PLAYER_DELETED: 'Giocatore eliminato',
+  PLAYERS_REORDERED: 'Ordine dei giocatori aggiornato',
+  TEAM_CREATED: 'Squadra aggiunta',
+  TEAM_UPDATED: 'Squadra aggiornata',
+  TEAM_DELETED: 'Squadra eliminata',
+  TEAMS_REORDERED: 'Ordine delle squadre aggiornato',
+  ROUND_GENERATED: 'Turno generato',
+  ROUND_REGENERATED: 'Turno rigenerato',
+  ROUND_PAIRINGS_UPDATED: 'Abbinamenti aggiornati',
+  ROUND_COLORS_INVERTED: 'Colori dell’incontro invertiti',
+  ROUND_PUBLISHED: 'Turno pubblicato',
+  ROUND_COMPLETED: 'Turno concluso',
+  ROUND_REOPENED: 'Turno riaperto',
+  ROUND_RESULT_CORRECTED: 'Risultato corretto',
+  ROUND_RESULT_ENTERED: 'Risultato inserito',
+  ROUND_BOARD_CORRECTED: 'Risultato di scacchiera corretto',
+  ROUND_BOARD_ENTERED: 'Risultato di scacchiera inserito',
+  ROUND_MATCH_FORFEIT: 'Forfait registrato',
+  ROUND_MATCH_DOUBLE_FORFEIT: 'Doppio forfait registrato',
+  ROUND_LINEUPS_CORRECTED: 'Formazione corretta',
+  ROUND_LINEUPS_UPDATED: 'Formazione salvata',
+  ROUND_WARNING_ACKNOWLEDGED: 'Avviso preso in carico',
+  AVAILABILITY_UPDATED: 'Disponibilità aggiornata'
+}
+
+export interface AuditEntityContext {
+  readonly players: readonly {
+    readonly id: string
+    readonly firstName: string
+    readonly lastName: string
+  }[]
+  readonly teams: readonly { readonly id: string; readonly name: string }[]
+}
+
+function payloadNumber(payload: unknown, field: string): number | null {
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) {
+    return null
+  }
+
+  const value = (payload as Record<string, unknown>)[field]
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null
+}
+
 const TIE_BREAK: Readonly<Record<TieBreakCode, string>> = {
   'BH-C1': 'Buchholz Cut 1',
   BH: 'Buchholz',
@@ -113,6 +168,65 @@ export function duplicateStrategyLabel(strategy: DuplicateStrategy): string {
 
 export function backupReasonLabel(reason: string): string {
   return BACKUP_REASON[reason] ?? 'Copia automatica'
+}
+
+export function auditActionLabel(action: string): string {
+  return AUDIT_ACTION[action] ?? 'Operazione registrata'
+}
+
+export function auditEntityLabel(
+  entry: Pick<AuditEntryView, 'entityType' | 'entityId' | 'payload'>,
+  context: AuditEntityContext
+): string {
+  const entityType = (entry.entityType ?? '').toUpperCase()
+
+  switch (entityType) {
+    case 'TOURNAMENT':
+      return 'Torneo'
+    case 'PLAYER': {
+      const player = context.players.find((candidate) => candidate.id === entry.entityId)
+
+      if (player === undefined) {
+        return 'Giocatore'
+      }
+
+      return `Giocatore · ${`${player.firstName} ${player.lastName}`.trim()}`
+    }
+    case 'TEAM': {
+      const team = context.teams.find((candidate) => candidate.id === entry.entityId)
+      return team === undefined ? 'Squadra' : `Squadra · ${team.name}`
+    }
+    case 'ROUND': {
+      const round = payloadNumber(entry.payload, 'roundNumber')
+      return round === null ? 'Turno' : `Turno ${round}`
+    }
+    case 'MATCH': {
+      const round = payloadNumber(entry.payload, 'roundNumber')
+      const table = payloadNumber(entry.payload, 'tableNumber')
+      const parts = [
+        ...(round === null ? [] : [`Turno ${round}`]),
+        ...(table === null ? [] : [`tavolo ${table}`])
+      ]
+      return parts.length === 0 ? 'Incontro' : `Incontro · ${parts.join(', ')}`
+    }
+    case 'GAME': {
+      const round = payloadNumber(entry.payload, 'roundNumber')
+      const table = payloadNumber(entry.payload, 'tableNumber')
+      const board = payloadNumber(entry.payload, 'boardNumber')
+      const parts = [
+        ...(round === null ? [] : [`Turno ${round}`]),
+        ...(table === null ? [] : [`tavolo ${table}`]),
+        ...(board === null ? [] : [`scacchiera ${board}`])
+      ]
+      return parts.length === 0 ? 'Scacchiera' : `Scacchiera · ${parts.join(', ')}`
+    }
+    case 'PAIRING_WARNING': {
+      const round = payloadNumber(entry.payload, 'roundNumber')
+      return round === null ? 'Avviso' : `Avviso · Turno ${round}`
+    }
+    default:
+      return 'Elemento'
+  }
 }
 
 export function tieBreakLabel(code: string): string {

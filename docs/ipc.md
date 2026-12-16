@@ -34,6 +34,7 @@
 | `tournament:getSnapshot` | invoke | trusted | — | `IpcResponse<TournamentSnapshot \| null>` |
 | `tournament:updateSettings` | invoke | admin | `TournamentSettingsInput` | `IpcResponse<MutationResult>` |
 | `tournament:setStatus` | invoke | admin | `SETUP \| ACTIVE \| COMPLETED` | `IpcResponse<MutationResult>` |
+| `audit:list` | invoke | admin | `AuditListRequest` | `IpcResponse<AuditListResult>` |
 | `player:create` | invoke | admin | `PlayerDraft` | `IpcResponse<MutationResult>` |
 | `player:update` | invoke | admin | `PlayerUpdateInput` | `IpcResponse<MutationResult>` |
 | `player:delete` | invoke | admin | `playerId` | `IpcResponse<MutationResult>` |
@@ -280,6 +281,14 @@ Validation and domain errors carry stable codes such as `INVALID_INPUT`, `DUPLIC
   never the active database or unrelated files. Rejections return `INVALID_BACKUP_NAME` or
   `BACKUP_NOT_FOUND` without a broadcast; only a successful deletion emits
   `tournament:updated` with scope `BACKUP` and reason `BACKUP_DELETED`.
+- `audit:list` is an ADMIN-only read contract. `AuditListRequest` has optional integer
+  `offset >= 0` and `limit 1..200`; omitted values default to `offset = 0`, `limit = 50`.
+  `AuditListResult` returns `{ entries, total, offset, limit, revision }`, where each entry has
+  `{ id, revision, action, entityType, entityId, payload, createdAt }`. Entries are ordered by
+  descending revision and paginated by offset; no page hides data permanently. `payload_json`
+  is parsed safely (malformed JSON becomes `null`). The call runs inside `session.read`, never
+  increments the revision, never appends an audit row and never emits a broadcast. There is no
+  channel to edit or delete audit entries.
 
 ## 7. Single-writer mutation
 

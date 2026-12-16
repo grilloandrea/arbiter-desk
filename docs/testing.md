@@ -161,6 +161,10 @@ path is used.
 - `preferences.test.ts`: removes only the selected recent entry, preserves other entries and
   last/export/import directories, leaves the tournament `.db` intact, treats unknown ids as a
   no-op without rewriting `preferences.json`, and removes entries whose file is missing.
+- `activityAudit.test.ts`: descending revision order, total/offset/limit pagination, default
+  page of 50, parsed payload objects, malformed `payload_json` fallback to `null`, no
+  revision/audit-row/event writes during reads, invalid pagination rejection and
+  `NO_TOURNAMENT` without an open file.
 - `playersTeams.test.ts`: individual TPN assignment, full player fields, duplicate TPN, roster
   order, average Elo from first B active players, transfer confirmation/snapshot, TPN lock,
   game-history deletion block, team deletion block.
@@ -174,8 +178,12 @@ path is used.
 - `trustedSenders.test.ts` and `ipcValidation.test.ts`: ADMIN/PROJECTOR/PRINT roles, DTO
   checks, tie-break validation and plain-file-name restrictions. The IPC role guard also proves
   `preferences:removeRecent` is `FORBIDDEN` for `PROJECTOR` and untrusted windows while ADMIN
-  reaches the no-op service result, and that `backup:delete` is `FORBIDDEN` for
-  `PROJECTOR`/untrusted senders while ADMIN reaches the open-tournament requirement.
+  reaches the no-op service result, that `backup:delete` is `FORBIDDEN` for
+  `PROJECTOR`/untrusted senders while ADMIN reaches the open-tournament requirement, and that
+  `audit:list` is `FORBIDDEN` for `PROJECTOR`/untrusted windows while ADMIN reaches
+  `NO_TOURNAMENT`/`INVALID_INPUT` validation. Audit pagination DTO bounds are covered, and
+  `uiLabels.test.ts` verifies all 33 emitted audit actions plus neutral fallbacks and
+  UUID-free entity labels.
 - All integration tests create their databases under `os.tmpdir()` and remove them afterwards;
   nothing is written inside the repository.
 

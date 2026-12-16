@@ -1007,6 +1007,40 @@ Only mark a step complete after its verification commands pass.
 - Still pending from the CRUD plan: activity log, full draft pairing editor, end-to-end
   packaged smoke for those flows.
 
+### CRUD audit — Step 3: tournament activity log
+
+- Extended `auditRepository.ts` with `countAuditEntries` and `listAuditEntries`: prepared-statement
+  reads filtered by `tournament_id`, ordered by `revision DESC, id DESC`, paginated with
+  `LIMIT/OFFSET`, and safe `payload_json` parsing (malformed JSON becomes `null`).
+- Added shared contracts `AuditListRequest` (optional `offset`/`limit`),
+  `AuditEntryView` (`id`, `revision`, `action`, `entityType`, `entityId`, `payload`,
+  `createdAt`) and `AuditListResult` (`entries`, `total`, `offset`, `limit`, `revision`);
+  default page size `50`, validated maximum `200` per page without hiding data (all pages
+  remain reachable by offset).
+- Added `TournamentService.listAudit(request)` backed by a serialised `session.read`, with
+  `AuditListRequest` validation (`offset >= 0`, integer `limit 1..200`) and `NO_TOURNAMENT`
+  when no tournament is open. Reading does not increment the tournament revision, append audit
+  rows or broadcast `tournament:updated`.
+- Added ADMIN-only IPC channel `audit:list`, `validateAuditListRequest`, and typed
+  `audit.list(request)` in the self-contained preload bridge.
+- Added the **Attività** workspace tab (`AuditPanel.tsx`): date/time, revision, natural Italian
+  action labels for every emitted audit action, resolved player/team/round/match/game entities
+  from snapshot data, neutral fallback labels, previous/next pagination with range and total,
+  loading/empty/error states, and technical `<details>` containing entry id, entity id, raw
+  action/type and payload only. No edit or delete controls.
+- Tests added: `tests/integration/activityAudit.test.ts` (descending order, total/offset/limit,
+  default page 50, parsed payloads, malformed payload fallback, no writes/revision/audit/broadcast,
+  pagination validation and open-tournament requirement), `tests/unit/ipcValidation.test.ts`
+  (audit pagination DTO), `tests/integration/ipcRoleGuard.test.ts` (PROJECTOR/untrusted
+  `FORBIDDEN`, ADMIN route and invalid DTO), `tests/unit/uiLabels.test.ts` (all 33 emitted
+  actions translated, neutral fallback, entity name resolution without UUIDs).
+- Verification (actual): `npm run typecheck` passed; `npm test` passed with 33 files / 243
+  tests; `npm run build` passed; `npm run smoke:main` passed (pragmas and round trip);
+  `npm run smoke:rounds` passed (18 tests). `docs/ipc.md`, `docs/architecture.md`,
+  `docs/rules.md`, `docs/testing.md`, `README.md` and `AGENTS.md` updated.
+- Still pending from the CRUD plan: full draft pairing editor and end-to-end packaged smoke
+  for these flows.
+
 ## 12. Build workflow (every step 2-7)
 
 1. Read `AGENTS.md` and the relevant docs.

@@ -339,6 +339,32 @@ export interface MutationResult {
   readonly tournamentId: string
 }
 
+export const AUDIT_DEFAULT_LIMIT = 50
+export const AUDIT_MAX_LIMIT = 200
+
+export interface AuditListRequest {
+  readonly offset?: number
+  readonly limit?: number
+}
+
+export interface AuditEntryView {
+  readonly id: string
+  readonly revision: number
+  readonly action: string
+  readonly entityType: string | null
+  readonly entityId: string | null
+  readonly payload: unknown
+  readonly createdAt: string
+}
+
+export interface AuditListResult {
+  readonly entries: readonly AuditEntryView[]
+  readonly total: number
+  readonly offset: number
+  readonly limit: number
+  readonly revision: number
+}
+
 /**
  * Round manager read model. It is a plain serialisable projection: the renderer
  * never receives database rows, engine objects or paths.

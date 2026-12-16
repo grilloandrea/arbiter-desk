@@ -3,6 +3,7 @@ import {
   CalendarDays,
   CheckCircle2,
   FileSpreadsheet,
+  History,
   Monitor,
   Printer,
   Settings2,
@@ -16,6 +17,7 @@ import { useEffect, useState } from 'react'
 import type { TournamentSnapshot, TournamentStatus } from '@shared/domain'
 import { errorMessage, modeLabel, pairingLabel, statusLabel, unwrap } from '../../lib/format'
 import { Badge, Button, Panel } from '../../components/ui'
+import { AuditPanel } from './AuditPanel'
 import { BackupsPanel } from './BackupsPanel'
 import { ImportPanel } from './ImportPanel'
 import { PlayersPanel } from './PlayersPanel'
@@ -27,7 +29,15 @@ import { StandingsPanel } from './StandingsPanel'
 import { TeamsPanel } from './TeamsPanel'
 import { WorkspaceContext } from './workspaceContext'
 
-type Tab = 'rounds' | 'standings' | 'players' | 'teams' | 'import' | 'backups' | 'settings'
+type Tab =
+  | 'rounds'
+  | 'standings'
+  | 'players'
+  | 'teams'
+  | 'import'
+  | 'backups'
+  | 'audit'
+  | 'settings'
 
 function statusTone(status: TournamentStatus): 'neutral' | 'emerald' | 'sky' {
   if (status === 'ACTIVE') return 'emerald'
@@ -42,6 +52,7 @@ const TABS: readonly { id: Tab; label: string; icon: typeof Users; teamOnly?: bo
   { id: 'teams', label: 'Squadre', icon: ShieldCheck, teamOnly: true },
   { id: 'import', label: 'Importa', icon: FileSpreadsheet },
   { id: 'backups', label: 'Copie di sicurezza', icon: Archive },
+  { id: 'audit', label: 'Attività', icon: History },
   { id: 'settings', label: 'Impostazioni', icon: Settings2 }
 ]
 
@@ -225,6 +236,7 @@ export function Workspace({
           {tab === 'teams' && tournament.mode === 'TEAM' ? <TeamsPanel /> : null}
           {tab === 'import' ? <ImportPanel /> : null}
           {tab === 'backups' ? <BackupsPanel /> : null}
+          {tab === 'audit' ? <AuditPanel /> : null}
           {tab === 'settings' ? <SettingsPanel /> : null}
         </div>
 

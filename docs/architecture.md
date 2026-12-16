@@ -356,7 +356,13 @@ renamed into the destination chosen through the native save dialog.
 - `src/main/ipc/broadcast.ts` sends `tournament:updated` only after a committed mutation.
 - The renderer in `src/renderer/src/features` is a read model: dashboard, recent files,
   tournament form, players/teams CRUD, drag reorder, import wizard, backups, portability,
-  round manager and standings.
+  round manager, standings and the read-only **Attività** activity log.
+- `AuditPanel` reads `audit:list` pages (50 entries) through the typed preload bridge. It shows
+  date/time, revision, an Italian action label and an entity label resolved from the current
+  tournament snapshot (players and teams by opaque id; rounds/matches/games from safe payload
+  fields). UUIDs, raw action codes and the parsed payload appear only inside a technical
+  `<details>` element. Previous/next pagination exposes `from–to of total`; loading, empty and
+  error states follow the other panels. The panel has no edit, delete or re-run controls.
 - `preferences.json` in `userData` stores recents and last directories. Tournament data stays
   in the individual SQLite file. In packaged builds `userData` is
   `%APPDATA%\ArbiterDesk`, writable without administrator rights.

@@ -7,6 +7,7 @@ import { AppError, toIpcError } from '../errors'
 import { broadcastTournamentUpdated } from './broadcast'
 import {
   validateAcknowledgeWarning,
+  validateAuditListRequest,
   validateAvailability,
   validateBackupInput,
   validateBoardResult,
@@ -219,6 +220,13 @@ export function registerIpcRouter(
     respond(() => {
       admin(event.sender)
       return tournaments.setStatus(validateStatus(statusValue))
+    })
+  )
+
+  ipcMain.handle(IPC_CHANNELS.auditList, (event, requestValue: unknown) =>
+    respond(() => {
+      admin(event.sender)
+      return tournaments.listAudit(validateAuditListRequest(requestValue))
     })
   )
 

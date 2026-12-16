@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  validateAuditListRequest,
   validateBackupInput,
   validateFileName,
   validatePlayerCreate,
@@ -44,5 +45,18 @@ describe('IPC DTO validation', () => {
     expect(() => validateBackupInput({ reason: 'UNKNOWN' })).toThrow()
     expect(() => validateStatus('ARCHIVED')).toThrow()
     expect(validateStatus('ACTIVE')).toBe('ACTIVE')
+  })
+
+  it('validates audit pagination with a default page of 50', () => {
+    expect(validateAuditListRequest(undefined)).toEqual({ offset: 0, limit: 50 })
+    expect(validateAuditListRequest({})).toEqual({ offset: 0, limit: 50 })
+    expect(validateAuditListRequest({ offset: 5, limit: 10 })).toEqual({
+      offset: 5,
+      limit: 10
+    })
+    expect(() => validateAuditListRequest({ offset: -1 })).toThrow()
+    expect(() => validateAuditListRequest({ offset: 1.5 })).toThrow()
+    expect(() => validateAuditListRequest({ limit: 0 })).toThrow()
+    expect(() => validateAuditListRequest({ limit: 201 })).toThrow()
   })
 })
