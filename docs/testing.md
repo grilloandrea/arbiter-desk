@@ -348,18 +348,22 @@ path is used.
   manual persistence, invalid duplicate blocked locally without commit, restored state and
   `Abbinamenti aggiornati` visible in **Attività**).
 
-### Offline user guide tests (Step 1)
+### Offline user guide tests (Steps 1–3)
 
 - `tests/unit/userGuide.test.ts` (pure renderer modules, no Electron or network import):
-  thirteen unique section ids in declared order, complete index/title/summary parity, no empty
-  section, summary, block, list entry or key, every section containing a paragraph and both
-  `when` and `warning` callouts, all six block kinds present (paragraph, steps, bullets,
-  callout, example, keys), real shortcut badges (`1`/`2`/`=`/`0`/`F`/arrows, `F11`/`Esc`,
-  `F1`/`Esc`), and no UUID, TODO or placeholder text in searchable content.
+  thirteen unique section ids in declared order for the requested topics (welcome, first start,
+  settings, players/teams/import, rounds, pairings, results, reopen, standings, projector,
+  print, security/FAQ), complete index/title/summary parity, no empty section, summary, block,
+  list entry or key, every section containing a paragraph and both `when` and `warning`
+  callouts, all six block kinds present (paragraph, steps, bullets, callout, example, keys),
+  real shortcut badges (`1`/`2`/`=`/`0`/`F`/arrows, `F11`/`Esc`, `Invio`/`Esc`, `F1`/`Esc`),
+  real UI labels across the guide, offline/security/backup wording, a sentence-level guard
+  that permits certification/compliance statements only when negated, and no UUID, TODO or
+  placeholder text in searchable content.
 - Search assertions cover accent/apostrophe/dash normalization, empty queries, title and body
-  matches, multi-token AND semantics, relevance ordering with title matches first, excerpt
-  extraction and unrelated queries returning no sections. The suite makes no network call and
-  opens no file.
+  matches for the new section ids, multi-token AND semantics, relevance ordering with title
+  matches first, excerpt extraction and unrelated queries returning no sections. The suite
+  makes no network call and opens no file.
 
 ## 5. Smoke test guarantee
 

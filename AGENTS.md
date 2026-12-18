@@ -11,17 +11,17 @@ VegaTeam, and must not use their proprietary code or assets.
 
 Repository: `arbiter-desk`
 
-Current status: **Step 7 + CRUD audit complete; offline user manual integrated, final polish
-and packaged verification pending.** The pure pairing and standings engines, SQLite migration,
-Main services, secure IPC, dashboard, roster/team management, CSV/XLSX import, backups,
-portability, the operational round manager (including full draft pairing editor), the read-only
-**Attività** audit log, the read-only synchronized projector window, native A4 PDF documents
-(roster, pairings, score sheets, standings, crosstable), Windows electron-builder packaging
-(NSIS per-user + portable, unpacked native/worker paths), offline packaged smoke covering the
-CRUD UI flows and portfolio documentation are implemented and tested. The Italian user-guide
-content (13 sections), local search and the integrated `UserGuide` modal (header button and
-`F1` toggle) are implemented and tested; full text/UX refinement and packaged verification
-remain.
+Current status: **Step 7 + CRUD audit complete; offline user manual content complete, packaged
+verification pending.** The pure pairing and standings engines, SQLite migration, Main services,
+secure IPC, dashboard, roster/team management, CSV/XLSX import, backups, portability, the
+operational round manager (including full draft pairing editor), the read-only **Attività**
+audit log, the read-only synchronized projector window, native A4 PDF documents (roster,
+pairings, score sheets, standings, crosstable), Windows electron-builder packaging (NSIS
+per-user + portable, unpacked native/worker paths), offline packaged smoke covering the CRUD UI
+flows and portfolio documentation are implemented and tested. The Italian user-guide content
+(13 complete sections using real UI labels, callouts and examples), local search and the
+integrated `UserGuide` modal (header button and `F1` toggle) are implemented and tested; packaged
+verification of the manual remains.
 
 ## 2. Non-negotiable constraints
 
@@ -116,7 +116,9 @@ Current implementation:
 - `src/renderer/src/features` — admin dashboard, tournament form, players/teams CRUD,
   import wizard, backups, portability, round manager, standings, `ProjectorModal`,
   `PrintModal` and shared `FilterControls`.
-- `src/renderer/src/lib/guide` — typed Italian manual content (13 sections), ordered index,
+- `src/renderer/src/lib/guide` — typed Italian manual content (13 complete sections: welcome,
+  first start, settings, players/teams/import, rounds, pairings, results, reopen/corrections,
+  standings/tie-breaks, projector, print/PDF, security/backups/audit, FAQ), ordered index,
   block model (paragraphs, steps, lists, callouts, examples, keyboard badges) and deterministic
   local search; no Electron, IPC, network or tournament-data dependency.
 - `src/renderer/src/components/UserGuide.tsx` + `App.tsx` — wide guide modal over the current
@@ -1041,6 +1043,42 @@ Only mark a step complete after its verification commands pass.
   - `npm run build` — passed.
 - Still pending for the manual: full texts/UX refinement (Step 3), `npm run dist` + packaged
   smoke including manual access (Step 4).
+
+### Offline user manual — Step 3: complete contents and UX refinement
+
+- Restructured `GUIDE_SECTION_IDS` to the 13 requested topics in order: `welcome`,
+  `first-start`, `settings`, `players-teams`, `rounds`, `pairings`, `results`, `reopen`,
+  `standings`, `projector`, `print`, `security`, `faq`. Search expects these ids and the model
+  stays plain data with no Electron, IPC, filesystem or network imports.
+- Rewrote `guideContent.ts` with complete practical Italian texts using only real labels from
+  the current UI: dashboard (`Nuovo torneo`, `Apri torneo…`, `Importa torneo…`, `Duplica`,
+  `Rimuovi dai recenti`, `Importa da JSON`, `Info tecniche`), workspace tabs (`Turni`,
+  `Classifica`, `Iscritti`, `Squadre`, `Importa`, `Copie di sicurezza`, `Attività`,
+  `Impostazioni`), tournament bar (`Attiva torneo`, `Concludi torneo`, `Riapri torneo`,
+  `Proiettore`, `Stampe e PDF`, `Chiudi`), settings form, players/teams/lineup/forfeit labels,
+  import wizard, round manager (`Genera turno`, `Pubblica abbinamenti`, `Concludi turno`,
+  `Riapri turno`, `Modifica abbinamenti`, `Prendi visione`, `Info turno`, availability and
+  lineups), keyboard result entry (`1`/`2`/`=`/`0`/`F`, arrows, forfeit picker), reopening and
+  `Da verificare`, standings and all seven tie-breaks plus quick filters, projector controls,
+  PDF documents and filters, backups/restore/delete/export/JSON/audit, and an FAQ.
+- Every section keeps a paragraph, both `Quando usarlo` and `Attenzione` callouts, a concrete
+  example, and includes steps/bullets/key blocks where relevant. The manual states explicitly
+  that ArbiterDesk is not FIDE Dutch C.04.3 certified and does not fully implement FIDE C.07
+  2026; no positive certification or full-compliance claim exists.
+- Added to `tests/unit/userGuide.test.ts`: requested ordered topic list, 37 real UI labels
+  checked against the combined guide text, offline/security/backup assertions, sentence-level
+  guard allowing only negated certification/compliance statements, and search expectations for
+  the new ids (`copia di sicurezza` → `security`, `Invio` → `players-teams`, `attivita` →
+  `security`, `FAQ` → `faq`, `Riapri turno` → `reopen`).
+- `UserGuide.tsx` already met the requested UX (sidebar index with `aria-current`, instant
+  local search, `<kbd>` badges, `Torna all’indice completo`); no component changes were needed.
+  No changes to `src/core`, schema/migrations, IPC/preload, projector or print flows.
+- Verification (actual results):
+  - `npm run typecheck` — passed.
+  - `npm test` — 35 files, 265 tests passed (new content/label/security/certification tests).
+  - `npm run build` — passed.
+- Still pending for the manual: `npm run dist` + packaged smoke including manual access
+  (Step 4).
 
 ### CRUD audit — Step 1: recent tournament removal
 

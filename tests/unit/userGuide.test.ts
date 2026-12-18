@@ -44,6 +44,16 @@ function sectionIds(query: string): string[] {
   return searchGuide(query).map((match) => match.section.id)
 }
 
+function guideText(sectionId: string): string {
+  const section = GUIDE_SECTIONS.find((entry) => entry.id === sectionId)
+
+  expect(section, `missing guide section ${sectionId}`).toBeDefined()
+
+  return guideSectionText(section!)
+}
+
+const fullGuideText = GUIDE_SECTIONS.map((section) => guideSectionText(section)).join(' ')
+
 describe('offline user guide content', () => {
   it('has thirteen unique section ids in the declared order', () => {
     const ids = GUIDE_SECTIONS.map((section) => section.id)
@@ -51,6 +61,24 @@ describe('offline user guide content', () => {
     expect(ids).toHaveLength(13)
     expect(new Set(ids).size).toBe(ids.length)
     expect(ids).toEqual([...GUIDE_SECTION_IDS])
+  })
+
+  it('covers every requested manual topic in the ordered index', () => {
+    expect(GUIDE_INDEX.map((entry) => entry.id)).toEqual([
+      'welcome',
+      'first-start',
+      'settings',
+      'players-teams',
+      'rounds',
+      'pairings',
+      'results',
+      'reopen',
+      'standings',
+      'projector',
+      'print',
+      'security',
+      'faq'
+    ])
   })
 
   it('exposes a complete, ordered index that matches the sections', () => {
@@ -120,6 +148,82 @@ describe('offline user guide content', () => {
     )
   })
 
+  it('mentions the real labels of the admin screens and dialogs', () => {
+    const labels = [
+      'Turni',
+      'Classifica',
+      'Iscritti',
+      'Squadre',
+      'Importa',
+      'Copie di sicurezza',
+      'Attività',
+      'Impostazioni',
+      'Nuovo torneo',
+      'Apri torneo…',
+      'Crea torneo',
+      'Attiva torneo',
+      'Concludi torneo',
+      'Riapri torneo',
+      'Genera turno',
+      'Pubblica abbinamenti',
+      'Concludi turno',
+      'Riapri turno',
+      'Modifica abbinamenti',
+      'Inserimento rapido',
+      'Nuovo iscritto',
+      'Nuova squadra',
+      'Salva formazione',
+      'Prendi visione',
+      'Proiettore',
+      'Apri proiettore',
+      'Stampe e PDF',
+      'Esporta PDF…',
+      'Crea copia di sicurezza',
+      'Ripristina',
+      'Elimina',
+      'Esporta torneo',
+      'Esporta JSON',
+      'Rimuovi dai recenti',
+      'Torna all’indice completo',
+      'Manuale utente',
+      'Info tecniche'
+    ]
+
+    for (const label of labels) {
+      expect(fullGuideText, `guide label: ${label}`).toContain(label)
+    }
+  })
+
+  it('explains the offline security model and the backup workflow', () => {
+    const security = normalizeGuideText(guideText('security'))
+    const welcome = normalizeGuideText(guideText('welcome'))
+
+    expect(welcome).toContain('completamente offline')
+    expect(security).toContain('100% offline')
+    expect(security).toContain('non invia dati a servizi esterni')
+    expect(security).toContain('copie di sicurezza')
+    expect(security).toContain('backups')
+    expect(security).toContain('registro in sola lettura')
+  })
+
+  it('states the certification limits and never claims certification or full compliance', () => {
+    const text = normalizeGuideText(fullGuideText)
+
+    expect(text).toContain('non e certificato fide dutch c.04.3')
+    expect(text).toContain('non implementa completamente il regolamento fide c.07 2026')
+
+    const sentences = text.split(/[.!?]+/)
+    const certificationSentences = sentences.filter((sentence) =>
+      /\bcertificat|\bconforme\b|\bconformi\b/.test(sentence)
+    )
+
+    expect(certificationSentences.length).toBeGreaterThan(0)
+
+    for (const sentence of certificationSentences) {
+      expect(sentence, `certification claim: ${sentence}`).toMatch(/non e certificato/)
+    }
+  })
+
   it('builds searchable text without leaking placeholder values', () => {
     for (const section of GUIDE_SECTIONS) {
       const text = guideSectionText(section)
@@ -148,10 +252,12 @@ describe('offline user guide search', () => {
     expect(sectionIds('Proiettore')).toContain('projector')
     expect(sectionIds('Buchholz')).toContain('standings')
     expect(sectionIds('forfait')).toContain('results')
-    expect(sectionIds('copia di sicurezza')).toContain('backup')
+    expect(sectionIds('copia di sicurezza')).toContain('security')
     expect(sectionIds('F11')).toContain('projector')
-    expect(sectionIds('Invio')).toContain('players')
-    expect(sectionIds('attivita')).toContain('backup')
+    expect(sectionIds('Invio')).toContain('players-teams')
+    expect(sectionIds('attivita')).toContain('security')
+    expect(sectionIds('FAQ')).toContain('faq')
+    expect(sectionIds('Riapri turno')).toContain('reopen')
   })
 
   it('requires every query token to be present', () => {

@@ -7,19 +7,19 @@
  */
 
 export const GUIDE_SECTION_IDS = [
-  'overview',
-  'new-tournament',
-  'players',
-  'teams',
-  'import',
+  'welcome',
+  'first-start',
   'settings',
+  'players-teams',
   'rounds',
   'pairings',
   'results',
+  'reopen',
   'standings',
   'projector',
   'print',
-  'backup'
+  'security',
+  'faq'
 ] as const
 
 export type GuideSectionId = (typeof GUIDE_SECTION_IDS)[number]
