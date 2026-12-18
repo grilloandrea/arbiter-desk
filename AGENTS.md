@@ -11,13 +11,16 @@ VegaTeam, and must not use their proprietary code or assets.
 
 Repository: `arbiter-desk`
 
-Current status: **Step 7 + CRUD audit complete.** The pure pairing and standings engines, SQLite migration,
-Main services, secure IPC, dashboard, roster/team management, CSV/XLSX import, backups,
-portability, the operational round manager (including full draft pairing editor), the read-only
-**Attività** audit log, the read-only synchronized projector window, native A4 PDF documents
-(roster, pairings, score sheets, standings, crosstable), Windows electron-builder packaging
-(NSIS per-user + portable, unpacked native/worker paths), offline packaged smoke covering the
-CRUD UI flows and portfolio documentation are implemented and tested.
+Current status: **Step 7 + CRUD audit complete; offline user manual in progress.** The pure
+pairing and standings engines, SQLite migration, Main services, secure IPC, dashboard,
+roster/team management, CSV/XLSX import, backups, portability, the operational round manager
+(including full draft pairing editor), the read-only **Attività** audit log, the read-only
+synchronized projector window, native A4 PDF documents (roster, pairings, score sheets,
+standings, crosstable), Windows electron-builder packaging (NSIS per-user + portable, unpacked
+native/worker paths), offline packaged smoke covering the CRUD UI flows and portfolio
+documentation are implemented and tested. The Italian user-guide content (13 sections) and its
+local search are implemented and tested; the guide window and the F1 entry point are the next
+step.
 
 ## 2. Non-negotiable constraints
 
@@ -112,6 +115,9 @@ Current implementation:
 - `src/renderer/src/features` — admin dashboard, tournament form, players/teams CRUD,
   import wizard, backups, portability, round manager, standings, `ProjectorModal`,
   `PrintModal` and shared `FilterControls`.
+- `src/renderer/src/lib/guide` — typed Italian manual content (13 sections), ordered index,
+  block model (paragraphs, steps, lists, callouts, examples, keyboard badges) and deterministic
+  local search; no Electron, IPC, network or tournament-data dependency.
 - `src/shared` — IPC/domain types, `print.ts` document contracts and `projector.ts`
   read-only/reload contracts, plus `_x2` score helpers.
 - `src/core/pairing` — pure ranking, availability/BYE, colours, weighted Swiss, Berger and
@@ -959,6 +965,36 @@ Only mark a step complete after its verification commands pass.
   `prefers-reduced-motion`, `A4 portrait`, `A4 landscape`.
 - Manual checks still recommended: NSIS install/uninstall click-through, portable desktop launch,
   physical second-monitor fullscreen placement and human inspection of printed PDFs.
+
+### Offline user manual — Step 1: content and local search
+
+- Added `src/renderer/src/lib/guide/` with `guideTypes.ts`, `guideContent.ts`,
+  `guideSearch.ts` and `index.ts`. No dependencies, IPC, filesystem, Electron, `src/core`
+  changes, schema changes or network access.
+- Content model: 13 ordered sections (`overview`, `new-tournament`, `players`, `teams`,
+  `import`, `settings`, `rounds`, `pairings`, `results`, `standings`, `projector`, `print`,
+  `backup`) with title, summary and typed blocks: paragraphs, steps, bullet lists, callouts
+  (`when` and `warning`), examples and keyboard key lists for `<kbd>` rendering.
+- Italian text uses only real screens, labels and shortcuts: Turni, Iscritti, Importa,
+  Modifica abbinamenti, Pubblica abbinamenti, Concludi turno, Proiettore, Stampe e PDF,
+  Copie di sicurezza, Attività; `1`/`2`/`=`/`0`/`F`/arrows result entry, `F11`/`Esc`
+  projector and the planned `F1` manual shortcut. The guide explicitly states that
+  ArbiterDesk is not FIDE Dutch C.04.3 certified and does not fully implement C.07 2026.
+- Local search (`searchGuide`, `normalizeGuideText`, `guideSectionText`): deterministic,
+  accent/apostrophe/dash-insensitive, AND semantics over all query tokens, title weighting,
+  ordered by relevance then manual index, safe excerpt extraction, empty query returns an
+  empty list. No fuzzy service, no network.
+- Added `tests/unit/userGuide.test.ts`: 13 unique ordered ids, complete index/title/summary
+  parity, no empty section/block/list/key text, paragraph plus both callout tones in every
+  section, every block type supported, real shortcut badges, UUID/TODO checks, search
+  normalization, title/body matches, multi-token AND, title ranking, excerpts and no-match.
+- Verification (actual results):
+  - `npm run typecheck` — passed.
+  - `npm test` — 35 files, 261 tests passed (previous 34 files / 249 tests).
+  - `npm run build` — passed.
+- Still pending for the manual: `UserGuide` modal component with side index and search
+  (Step 2), full texts/UX refinement (Step 3), `npm run dist` + packaged smoke including
+  manual access (Step 4).
 
 ### CRUD audit — Step 1: recent tournament removal
 
