@@ -76,6 +76,10 @@ single network request.
   valid table swaps, local duplicate/self-pairing validation, manual-origin persistence and
   restore of the original draft; the packaged offline smoke drives these CRUD flows through
   the real UI in addition to the existing round, projector and PDF checks.
+- Built-in Italian user manual (**Manuale utente** in the header or `F1`, `Esc` to close) with
+  13 practical sections, ordered sidebar index, instant local search, `<kbd>` keyboard badges,
+  “Quando usarlo”/“Attenzione” callouts and concrete examples. It works fully offline, never
+  reads tournament data and is verified in the packaged offline smoke.
 
 ## Quick start (developers)
 
@@ -251,7 +255,8 @@ flowchart LR
 - `npm run smoke:step6` generates every PDF kind and exercises projector runtime sync.
 - `npm run smoke:packaged` tests the actual packaged executable offline, including the
   unpacked `better-sqlite3` prebuild, pairing worker, SQLite persistence, projector, PDF/JSON
-  exports, backup/restore, historical result reopening and restart persistence.
+  exports, backup/restore, historical result reopening, the built-in Italian user manual and
+  restart persistence.
 
 See [`docs/testing.md`](docs/testing.md) for the complete matrix and the distinction between
 automated checks and manual desktop checks.

@@ -674,6 +674,283 @@ function assertNoTechnicalLeak(text, label) {
   )
 }
 
+async function guideDialogState(cdp) {
+  return await cdp.evaluate(`(() => {
+    const dialog = document.querySelector('[role="dialog"]');
+    if (!dialog) return null;
+    const title = dialog.querySelector('h2')?.textContent?.trim() ?? '';
+    const nav = dialog.querySelector('nav[aria-label="Indice del manuale"]');
+    const navButtons = nav ? Array.from(nav.querySelectorAll('button')) : [];
+    const search = dialog.querySelector('input[type="search"]');
+    const contentRoot = Array.from(dialog.querySelectorAll('section')).find((node) =>
+      node.querySelector('h2')
+    );
+    const contentButtons = contentRoot
+      ? Array.from(contentRoot.querySelectorAll('button'))
+      : [];
+    const backButton = Array.from(dialog.querySelectorAll('button')).find(
+      (candidate) =>
+        (candidate.textContent ?? '').replace(/\\s+/g, ' ').trim() ===
+        'Torna all’indice completo'
+    );
+    return {
+      title,
+      text: dialog.innerText,
+      navCount: navButtons.length,
+      navTitles: navButtons.map((button) =>
+        (button.textContent ?? '').replace(/\\s+/g, ' ').trim().replace(/^\\d{2}/, '')
+      ),
+      navActive: navButtons
+        .filter((button) => button.getAttribute('aria-current') === 'page')
+        .map((button) =>
+          (button.textContent ?? '').replace(/\\s+/g, ' ').trim().replace(/^\\d{2}/, '')
+        ),
+      searchValue: search ? search.value : null,
+      contentButtons: contentButtons.map((button) =>
+        (button.textContent ?? '').replace(/\\s+/g, ' ').trim()
+      ),
+      keys: Array.from(dialog.querySelectorAll('kbd')).map((node) =>
+        (node.textContent ?? '').trim()
+      ),
+      backDisabled: backButton ? backButton.disabled : null
+    };
+  })()`)
+}
+
+async function waitForGuideDialog(cdp, predicate, timeoutMs = 15_000) {
+  const start = Date.now()
+  for (;;) {
+    const state = await guideDialogState(cdp)
+    if (state !== null && predicate(state)) return state
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`Timed out waiting for guide dialog: ${JSON.stringify(state)}`)
+    }
+    await sleep(120)
+  }
+}
+
+async function clickGuideNav(cdp, title) {
+  const clicked = await cdp.evaluate(`(() => {
+    const nav = document.querySelector('[role="dialog"] nav[aria-label="Indice del manuale"]');
+    if (!nav) return false;
+    const button = Array.from(nav.querySelectorAll('button')).find((candidate) =>
+      (candidate.textContent ?? '').includes(${JSON.stringify(title)})
+    );
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`)
+  assert(clicked === true, `guide sidebar opens "${title}"`)
+}
+
+async function clickGuideContentButton(cdp, text) {
+  const clicked = await cdp.evaluate(`(() => {
+    const contentRoot = Array.from(
+      document.querySelectorAll('[role="dialog"] section')
+    ).find((node) => node.querySelector('h2'));
+    if (!contentRoot) return false;
+    const button = Array.from(contentRoot.querySelectorAll('button')).find((candidate) =>
+      (candidate.textContent ?? '').includes(${JSON.stringify(text)})
+    );
+    if (!button) return false;
+    button.click();
+    return true;
+  })()`)
+  assert(clicked === true, `guide result opens "${text}"`)
+}
+
+async function setGuideSearch(cdp, value) {
+  const result = await cdp.evaluate(`(() => {
+    const input = document.querySelector('[role="dialog"] input[type="search"]');
+    if (!input) return { ok: false, reason: 'missing input' };
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    input.focus();
+    setter.call(input, ${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return { ok: true, value: input.value };
+  })()`)
+  assert(result?.ok === true, `guide search accepts "${value}"`)
+  await sleep(120)
+}
+
+async function pressF1(cdp, target) {
+  const dispatched = await cdp.evaluate(`(() => {
+    const target = ${
+      target === 'input'
+        ? `document.querySelector('[role="dialog"] input[type="search"]')`
+        : 'document.body'
+    };
+    if (!target) return false;
+    target.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'F1',
+        code: 'F1',
+        bubbles: true,
+        cancelable: true
+      })
+    );
+    return true;
+  })()`)
+  assert(dispatched === true, `F1 dispatched on ${target}`)
+  await sleep(180)
+}
+
+async function verifyGuideUi(admin) {
+  const header = await waitForValue(
+    admin,
+    `(() => {
+      const button = document.querySelector('button[aria-label="Manuale utente"]');
+      if (!button) return null;
+      const rect = button.getBoundingClientRect();
+      return {
+        label: (button.textContent ?? '').replace(/\\s+/g, ' ').trim(),
+        title: button.getAttribute('title') ?? '',
+        visible: rect.width > 0 && rect.height > 0
+      };
+    })()`,
+    (value) => value !== null && value.visible,
+    15_000
+  )
+  assert(header.label === 'Manuale utente', 'header shows the Manuale utente button')
+  assert(header.title === 'Manuale utente (F1)', 'header manual button tooltip documents F1')
+
+  const errorsBefore = admin.errors.length
+
+  await clickUiButton(admin, 'Manuale utente', { exact: true })
+  const index = await waitForGuideDialog(
+    admin,
+    (state) => state.title === 'Manuale utente' && state.navCount === 13
+  )
+  const expectedTitles = [
+    'Benvenuto in ArbiterDesk',
+    'Primo avvio e nuovo torneo',
+    'Impostazioni del torneo',
+    'Iscritti, squadre e importazione',
+    'Generare e pubblicare i turni',
+    'Controllare e correggere gli abbinamenti',
+    'Inserire i risultati da tastiera',
+    'Riaprire e correggere i risultati',
+    'Classifiche e spareggi',
+    'Proiettore per il pubblico',
+    'Stampe e PDF',
+    'Sicurezza, offline e copie di sicurezza',
+    'Domande frequenti (FAQ)'
+  ]
+  assert(
+    JSON.stringify(index.navTitles) === JSON.stringify(expectedTitles),
+    `guide sidebar lists the 13 ordered topics (${JSON.stringify(index.navTitles)})`
+  )
+  assert(
+    index.contentButtons.length === 13,
+    `guide opens on the 13-card index (found ${index.contentButtons.length}: ${JSON.stringify(index.contentButtons.slice(0, 3))})`
+  )
+  assert(
+    /13\s+sezioni/i.test(index.text),
+    `guide index shows the section count (text starts: ${JSON.stringify(index.text.slice(0, 220))})`
+  )
+  assert(index.searchValue === '', 'guide search starts empty')
+  assert(index.backDisabled === true, 'guide back-to-index control is disabled on the index')
+  assert(index.text.includes('Indice completo'), 'guide index heading is visible')
+
+  await clickGuideNav(admin, 'Inserire i risultati da tastiera')
+  const resultsSection = await waitForGuideDialog(
+    admin,
+    (state) =>
+      state.navActive.length === 1 &&
+      state.navActive[0] === 'Inserire i risultati da tastiera'
+  )
+  assert(
+    /Sezione 7 di 13/i.test(resultsSection.text),
+    'guide shows the section position badge'
+  )
+  assert(
+    resultsSection.text.includes('Quando usarlo') && resultsSection.text.includes('Attenzione'),
+    'guide section shows both callout tones'
+  )
+  assert(/esempio/i.test(resultsSection.text), 'guide section shows a concrete example')
+  for (const key of ['1', '2', '=', '0', 'F', '↑', '↓']) {
+    assert(resultsSection.keys.includes(key), `guide renders keyboard badge "${key}"`)
+  }
+  assert(
+    resultsSection.backDisabled === false,
+    'guide back-to-index control is enabled inside a section'
+  )
+  assert(
+    !/[0-9a-f]{8}-[0-9a-f]{4}/i.test(resultsSection.text),
+    'guide section text exposes no raw identifiers'
+  )
+
+  await setGuideSearch(admin, 'Buchholz')
+  const searchState = await waitForGuideDialog(
+    admin,
+    (state) => state.searchValue === 'Buchholz' && state.text.includes('Risultati della ricerca')
+  )
+  assert(
+    searchState.contentButtons.some((label) => label.includes('Classifiche e spareggi')),
+    'guide live search finds Classifiche e spareggi for Buchholz'
+  )
+  await clickGuideContentButton(admin, 'Classifiche e spareggi')
+  const openedStandings = await waitForGuideDialog(
+    admin,
+    (state) =>
+      state.navActive.length === 1 &&
+      state.navActive[0] === 'Classifiche e spareggi' &&
+      state.searchValue === ''
+  )
+  assert(
+    /Sezione 9 di 13/i.test(openedStandings.text) &&
+      openedStandings.text.includes('Buchholz Cut 1'),
+    'guide search result opens the standings section and clears the query'
+  )
+
+  await clickUiButton(admin, 'Torna all’indice completo', { exact: true })
+  const fullIndex = await waitForGuideDialog(
+    admin,
+    (state) =>
+      state.searchValue === '' && state.contentButtons.length === 13 && state.navActive.length === 0
+  )
+  assert(fullIndex.backDisabled === true, 'Torna all’indice completo restores the 13-card index')
+
+  await setGuideSearch(admin, 'parola-inventata-xyz')
+  const emptySearch = await waitForGuideDialog(
+    admin,
+    (state) =>
+      state.searchValue === 'parola-inventata-xyz' && state.text.includes('Nessun risultato')
+  )
+  assert(
+    emptySearch.contentButtons.length === 0,
+    'guide search shows Nessun risultato for an unknown term'
+  )
+  await setGuideSearch(admin, '')
+  await waitForGuideDialog(
+    admin,
+    (state) => state.searchValue === '' && state.contentButtons.length === 13
+  )
+
+  await pressF1(admin, 'input')
+  const afterInputF1 = await guideDialogState(admin)
+  assert(afterInputF1 !== null, 'F1 is ignored while typing in the guide search field')
+
+  await pressF1(admin, 'body')
+  await waitForDialogClosed(admin)
+  await pressF1(admin, 'body')
+  const reopenedByF1 = await waitForGuideDialog(admin, (state) => state.title === 'Manuale utente')
+  assert(reopenedByF1.navCount === 13, 'F1 opens the guide from the page')
+
+  await admin.evaluate(`(() => {
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })
+    );
+    return true;
+  })()`)
+  await waitForDialogClosed(admin)
+
+  assert(
+    admin.errors.length === errorsBefore,
+    'guide modal interaction produced zero console/runtime errors'
+  )
+}
+
 async function verifyIndividualAuditUi(admin) {
   await clickUiButton(admin, 'Attività', { exact: true })
   const before = await callApi(admin, 'audit.list', [{ offset: 0, limit: 50 }])
@@ -2125,6 +2402,8 @@ async function main() {
     existsSync(join(releaseDir, 'resources', 'app.asar')),
     'packaged app.asar archive exists'
   )
+
+  await verifyGuideUi(admin)
 
   const individual = await runIndividualFlow(admin)
   const team = await runTeamFlow(admin)

@@ -11,17 +11,16 @@ VegaTeam, and must not use their proprietary code or assets.
 
 Repository: `arbiter-desk`
 
-Current status: **Step 7 + CRUD audit complete; offline user manual content complete, packaged
-verification pending.** The pure pairing and standings engines, SQLite migration, Main services,
-secure IPC, dashboard, roster/team management, CSV/XLSX import, backups, portability, the
-operational round manager (including full draft pairing editor), the read-only **Attività**
-audit log, the read-only synchronized projector window, native A4 PDF documents (roster,
-pairings, score sheets, standings, crosstable), Windows electron-builder packaging (NSIS
-per-user + portable, unpacked native/worker paths), offline packaged smoke covering the CRUD UI
-flows and portfolio documentation are implemented and tested. The Italian user-guide content
-(13 complete sections using real UI labels, callouts and examples), local search and the
-integrated `UserGuide` modal (header button and `F1` toggle) are implemented and tested; packaged
-verification of the manual remains.
+Current status: **Step 7 + CRUD audit complete; offline user manual complete and verified in the
+packaged app.** The pure pairing and standings engines, SQLite migration, Main services, secure
+IPC, dashboard, roster/team management, CSV/XLSX import, backups, portability, the operational
+round manager (including full draft pairing editor), the read-only **Attività** audit log, the
+read-only synchronized projector window, native A4 PDF documents (roster, pairings, score
+sheets, standings, crosstable), Windows electron-builder packaging (NSIS per-user + portable,
+unpacked native/worker paths), offline packaged smoke covering the CRUD UI flows and portfolio
+documentation are implemented and tested. The Italian user-guide content (13 complete sections
+using real UI labels, callouts and examples), local search, the integrated `UserGuide` modal
+(header button and `F1` toggle) and its packaged offline smoke are implemented and tested.
 
 ## 2. Non-negotiable constraints
 
@@ -1079,6 +1078,36 @@ Only mark a step complete after its verification commands pass.
   - `npm run build` — passed.
 - Still pending for the manual: `npm run dist` + packaged smoke including manual access
   (Step 4).
+
+### Offline user manual — Step 4: packaged verification
+
+- Extended `scripts/smoke-packaged.mjs` with `verifyGuideUi` on the freshly launched packaged
+  `release/win-unpacked/ArbiterDesk.exe` (no app code changes in this step). It checks the
+  persistent header **Manuale utente** button (`aria-label`, visible label, tooltip `Manuale
+  utente (F1)`), opens the guide and verifies the 13-section ordered sidebar and 13-card index
+  with the section count, section badge `Sezione 7 di 13`, both `Quando usarlo`/`Attenzione`
+  callouts, an example, `<kbd>` badges `1`/`2`/`=`/`0`/`F`/`↑`/`↓`, no raw identifiers, live
+  search `Buchholz` finding and opening **Classifiche e spareggi** while clearing the query,
+  **Torna all’indice completo** restoring the 13-card index, unknown-term **Nessun risultato**,
+  `F1` ignored while typing in the search field, `F1` closing and reopening the guide from the
+  page, `Esc` closing it, and zero new console/runtime errors. Existing offline, CSP, native
+  dialog, CRUD UI, PDF, projector, restart and audit checks are unchanged and still pass.
+- No changes to `src/core`, schema/migrations, IPC/preload, projector or print flows. The
+  script change and logs are committed; `release/` artifacts stay untracked/ignored.
+- Verification (actual results):
+  - `npm run typecheck` — passed.
+  - `npm test` — 35 files, 265 tests passed.
+  - `npm run build` — passed.
+  - `npm run dist` — passed via the verified Node-API prebuild fallback:
+    `release/ArbiterDesk-Setup-0.1.0-x64.exe` 140,368,044 bytes,
+    `release/ArbiterDesk-Portable-0.1.0-x64.exe` 126,406,128 bytes (unsigned, untracked).
+  - `npm run smoke:packaged` — passed end to end: all existing offline/CSP/role/PDF/restart/CRUD
+    checks plus `verifyGuideUi`; PDFs: roster 49,167 B, pairings 34,702 B, scoresheets 75,890 B,
+    standings 54,725 B, crosstable 66,304 B, team pairings 52,115 B; Main logs clean, zero remote
+    HTTP(S) requests, zero renderer console/runtime errors, all temp artifacts removed.
+- Still pending for the project: manual desktop checks (NSIS install/uninstall click-through,
+  portable one-file launch, physical second-monitor fullscreen, human PDF inspection) and
+  observing `.github/workflows/ci.yml` on a hosted runner after push.
 
 ### CRUD audit — Step 1: recent tournament removal
 

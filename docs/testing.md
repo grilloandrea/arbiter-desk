@@ -274,6 +274,13 @@ path is used.
     `nativeModulePath` under `resources/app.asar.unpacked/.../win32-x64.node` (exists) and
     `pairingWorkerPath` under `resources/app.asar.unpacked/out/main/workers/pairingWorker.js`
     (exists), and that `resources/app.asar` exists;
+  - verifies the packaged **Manuale utente** guide on the fresh dashboard: header button and
+    tooltip, 13 ordered sidebar topics, 13-card index with count, section navigation with
+    position badge, both callouts, example and `<kbd>` badges, live search (`Buchholz` opens
+    **Classifiche e spareggi** and clears the query), **Torna all’indice completo**, unknown
+    search showing **Nessun risultato**, `F1` ignored while typing in the search field and
+    opening/closing from the page, `Esc` closing, no raw identifiers and zero new console
+    errors;
   - checks the real packaged admin renderer has production CSP `connect-src 'none'`, only
     `file://` resources and zero HTTP(S)/WebSocket requests (also via CDP `Network` events);
   - drives real native Save/Open dialogs using Win32 activation (`AttachThreadInput` /
@@ -542,3 +549,27 @@ recaptured from the new packaged build importing `examples/demo-tournament.json`
 harness outside the repository, which was removed afterwards. Remaining manual checks: NSIS
 install/uninstall click-through, portable one-file desktop launch, physical second-monitor
 fullscreen placement and human visual inspection of printed PDFs.
+
+## 13. Offline user manual acceptance
+
+```bash
+npm run typecheck
+npm test
+npm run build
+npm run dist
+npm run smoke:packaged
+```
+
+Actual results: `typecheck` passed; `npm test` passed **35 files / 265 tests** including
+`tests/unit/userGuide.test.ts` (13 ordered topics, 37 real UI labels, callouts/examples/keyboard
+badges, offline/security/backup wording, certification-limit guard and local search); `build`
+passed; `dist` produced `release/ArbiterDesk-Setup-0.1.0-x64.exe` (140,368,044 bytes) and
+`release/ArbiterDesk-Portable-0.1.0-x64.exe` (126,406,128 bytes, unsigned, untracked) via the
+verified Node-API prebuild fallback; `smoke:packaged` passed all existing offline/CSP/role/PDF/
+restart/CRUD checks plus `verifyGuideUi` on the packaged renderer (header **Manuale utente**
+button and F1 tooltip, 13 ordered sidebar topics, 13-card index, section badge/callouts/example/
+`<kbd>` badges, live search and **Torna all’indice completo**, **Nessun risultato**, F1 ignored
+while typing and F1/Esc toggle, zero console errors). PDF sizes: roster 49,167 B, pairings
+34,702 B, scoresheets 75,890 B, standings 54,725 B, crosstable 66,304 B, team pairings
+52,115 B. Remaining manual desktop checks: NSIS install/uninstall click-through, portable
+one-file launch, physical second-monitor fullscreen placement and human PDF inspection.
