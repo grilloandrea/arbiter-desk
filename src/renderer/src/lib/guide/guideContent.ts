@@ -46,7 +46,7 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
         kind: 'keys',
         title: 'Aprire e chiudere il manuale',
         keys: ['F1', 'Esc'],
-        description: 'F1 apre il manuale utente dalla schermata principale. Esc chiude la finestra del manuale o qualsiasi altra finestra aperta.'
+        description: 'F1 apre il manuale utente; premi di nuovo F1 per chiuderlo. Esc chiude la finestra del manuale o qualsiasi altra finestra aperta.'
       }
     ]
   },
@@ -107,6 +107,12 @@ export const GUIDE_SECTIONS: readonly GuideSection[] = [
           'Lascia vuoto il TPN per ricevere il numero successivo, oppure indica un numero preciso.',
           'Indica eventuali Turni di assenza e premi Salva. In Inserimento rapido la finestra resta aperta per il giocatore successivo.'
         ]
+      },
+      {
+        kind: 'keys',
+        title: 'Tastiera nell’inserimento rapido',
+        keys: ['Invio', 'Esc'],
+        description: 'Nella finestra Inserimento rapido, Invio salva il giocatore e apre subito il successivo. Esc chiude la finestra senza salvare.'
       },
       {
         kind: 'callout',

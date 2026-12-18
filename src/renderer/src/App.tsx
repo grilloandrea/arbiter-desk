@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Info, RefreshCw, Swords } from 'lucide-react'
+import { BookOpen, Info, RefreshCw, Swords } from 'lucide-react'
 import type { AppPreferences, TournamentSnapshot } from '@shared/domain'
 import type { HealthInfo } from '@shared/ipc'
 import { ErrorAlert } from './components/feedback'
 import { TechnicalInfoModal } from './components/TechnicalInfoModal'
+import { UserGuide } from './components/UserGuide'
 import { HomeDashboard } from './features/HomeDashboard'
 import { Workspace } from './features/workspace/Workspace'
 import { Button } from './components/ui'
@@ -18,6 +19,7 @@ export function App(): JSX.Element {
   const [snapshot, setSnapshot] = useState<TournamentSnapshot | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [technicalOpen, setTechnicalOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
   const [notice, setNotice] = useState<{ message: string; tone: 'success' | 'error' } | null>(null)
 
   const notify = (message: string, tone: 'success' | 'error' = 'success'): void => {
@@ -64,6 +66,42 @@ export function App(): JSX.Element {
     return () => window.clearTimeout(timer)
   }, [notice])
 
+  useEffect(() => {
+    const handler = (event: KeyboardEvent): void => {
+      if (event.key !== 'F1') {
+        return
+      }
+
+      const target = event.target
+
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'SELECT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+
+      if (guideOpen) {
+        event.preventDefault()
+        setGuideOpen(false)
+        return
+      }
+
+      if (document.querySelector('[role="dialog"]') !== null) {
+        return
+      }
+
+      event.preventDefault()
+      setGuideOpen(true)
+    }
+
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [guideOpen])
+
   return (
     <div className="relative flex min-h-screen flex-col">
       <header className="relative z-10 border-b border-white/5 bg-surface-950/75 backdrop-blur">
@@ -90,6 +128,16 @@ export function App(): JSX.Element {
               title="Aggiorna i dati"
             >
               <RefreshCw size={14} />
+            </Button>
+            <Button
+              variant="ghost"
+              className="px-2.5 py-1.5"
+              onClick={() => setGuideOpen(true)}
+              aria-label="Manuale utente"
+              title="Manuale utente (F1)"
+            >
+              <BookOpen size={15} aria-hidden="true" />
+              <span className="hidden sm:inline">Manuale utente</span>
             </Button>
             <Button
               variant="ghost"
@@ -156,6 +204,8 @@ export function App(): JSX.Element {
           </button>
         </div>
       )}
+
+      {guideOpen ? <UserGuide onClose={() => setGuideOpen(false)} /> : null}
 
       {technicalOpen ? (
         <TechnicalInfoModal

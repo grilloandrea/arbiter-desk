@@ -114,6 +114,7 @@ describe('offline user guide content', () => {
       expect.arrayContaining([
         expect.arrayContaining(['1', '2', '=', '0', 'F', '↑', '↓']),
         expect.arrayContaining(['F11', 'Esc']),
+        expect.arrayContaining(['Invio', 'Esc']),
         expect.arrayContaining(['F1', 'Esc'])
       ])
     )
@@ -149,6 +150,7 @@ describe('offline user guide search', () => {
     expect(sectionIds('forfait')).toContain('results')
     expect(sectionIds('copia di sicurezza')).toContain('backup')
     expect(sectionIds('F11')).toContain('projector')
+    expect(sectionIds('Invio')).toContain('players')
     expect(sectionIds('attivita')).toContain('backup')
   })
 

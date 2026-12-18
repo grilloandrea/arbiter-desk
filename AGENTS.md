@@ -11,16 +11,17 @@ VegaTeam, and must not use their proprietary code or assets.
 
 Repository: `arbiter-desk`
 
-Current status: **Step 7 + CRUD audit complete; offline user manual in progress.** The pure
-pairing and standings engines, SQLite migration, Main services, secure IPC, dashboard,
-roster/team management, CSV/XLSX import, backups, portability, the operational round manager
-(including full draft pairing editor), the read-only **Attività** audit log, the read-only
-synchronized projector window, native A4 PDF documents (roster, pairings, score sheets,
-standings, crosstable), Windows electron-builder packaging (NSIS per-user + portable, unpacked
-native/worker paths), offline packaged smoke covering the CRUD UI flows and portfolio
-documentation are implemented and tested. The Italian user-guide content (13 sections) and its
-local search are implemented and tested; the guide window and the F1 entry point are the next
-step.
+Current status: **Step 7 + CRUD audit complete; offline user manual integrated, final polish
+and packaged verification pending.** The pure pairing and standings engines, SQLite migration,
+Main services, secure IPC, dashboard, roster/team management, CSV/XLSX import, backups,
+portability, the operational round manager (including full draft pairing editor), the read-only
+**Attività** audit log, the read-only synchronized projector window, native A4 PDF documents
+(roster, pairings, score sheets, standings, crosstable), Windows electron-builder packaging
+(NSIS per-user + portable, unpacked native/worker paths), offline packaged smoke covering the
+CRUD UI flows and portfolio documentation are implemented and tested. The Italian user-guide
+content (13 sections), local search and the integrated `UserGuide` modal (header button and
+`F1` toggle) are implemented and tested; full text/UX refinement and packaged verification
+remain.
 
 ## 2. Non-negotiable constraints
 
@@ -118,6 +119,12 @@ Current implementation:
 - `src/renderer/src/lib/guide` — typed Italian manual content (13 sections), ordered index,
   block model (paragraphs, steps, lists, callouts, examples, keyboard badges) and deterministic
   local search; no Electron, IPC, network or tournament-data dependency.
+- `src/renderer/src/components/UserGuide.tsx` + `App.tsx` — wide guide modal over the current
+  admin page with sidebar index, instant local search, contextual `sectionId`, `<kbd>` badges,
+  “Quando usarlo”/“Attenzione” callouts and “Torna all’indice completo”; persistent header
+  **Manuale utente** button (book icon, tooltip `Manuale utente (F1)`) and global `F1`
+  toggle (ignored while typing in inputs/selects/textareas or when another modal is open).
+  `Esc` closes via the existing `Modal`. Projector and print renderers are untouched.
 - `src/shared` — IPC/domain types, `print.ts` document contracts and `projector.ts`
   read-only/reload contracts, plus `_x2` score helpers.
 - `src/core/pairing` — pure ranking, availability/BYE, colours, weighted Swiss, Berger and
@@ -995,6 +1002,45 @@ Only mark a step complete after its verification commands pass.
 - Still pending for the manual: `UserGuide` modal component with side index and search
   (Step 2), full texts/UX refinement (Step 3), `npm run dist` + packaged smoke including
   manual access (Step 4).
+
+### Offline user manual — Step 2: integrated modal and F1 entry point
+
+- Added `src/renderer/src/components/UserGuide.tsx` using only existing UI primitives (`Modal`
+  wide, `Panel`, `Button`, `Badge`, `Field`, `Input`, `EmptyState`, `SectionTitle`) and local
+  Inter/JetBrains Mono styling; no new dependencies, network, IPC or Electron imports. No
+  changes to `src/core`, SQLite schema/migrations, IPC contracts, preload, projector or print
+  renderers.
+- Modal features: clickable 13-section sidebar index with `aria-current`, instant local search
+  input wired to `searchGuide`, result cards with title-match badge and excerpt, `Nessun
+  risultato` empty state, selected-section view with numbered steps, bullets, `<kbd>` keyboard
+  badges (including `1`/`2`/`=`/`0`/`F`/arrows, `Invio`/`Esc`, `F11`/`Esc`, `F1`/`Esc`),
+  “Quando usarlo”/“Attenzione” callouts, examples and **Torna all’indice completo** which clears
+  the search and returns to the 13 card index. Contextual opening is supported through the
+  optional `sectionId` prop; `Esc` closes through the existing `Modal`.
+- Search results now take precedence while a query is present (typing while a section is open
+  shows matches; clearing the query returns to the previously selected section).
+- Integrated `App.tsx`: persistent header **Manuale utente** button (book icon, visible label,
+  `aria-label="Manuale utente"`, `title="Manuale utente (F1)"`) next to **Info tecniche**, plus
+  a global `F1` listener that opens/closes the manual, is ignored in `input`/`select`/
+  `textarea`/contenteditable and while another `[role="dialog"]` modal is open. No changes to
+  `ProjectorApp` or `PrintApp`.
+- Added the `Invio`/`Esc` keyboard block to the *Iscritti e inserimento rapido* guide content
+  (matching the existing quick-entry flow) and updated the F1 description; `userGuide.test.ts`
+  now also guards `Invio` and its search result.
+- Runtime CDP check on the built app with temporary `userData` passed: header button label,
+  book icon, `aria-label`/tooltip, no remote resources, click opens the `Manuale utente`
+  dialog, 13 index entries, section navigation with `aria-current`, callouts, `<kbd>` badges,
+  live search (`Buchholz` finds standings, unknown term shows `Nessun risultato`), **Torna
+  all’indice completo** clears search and restores the 13-card index, `F1` ignored while typing
+  in the search input, `F1` closes when focus is outside an input, `F1` opens from the page,
+  `Esc` closes, `F1` ignored while **Info tecniche** is open, zero renderer console/runtime
+  errors and no `ERR_FILE_NOT_FOUND` in Electron logs.
+- Verification (actual results):
+  - `npm run typecheck` — passed.
+  - `npm test` — 35 files, 261 tests passed (count unchanged; updated content assertions).
+  - `npm run build` — passed.
+- Still pending for the manual: full texts/UX refinement (Step 3), `npm run dist` + packaged
+  smoke including manual access (Step 4).
 
 ### CRUD audit — Step 1: recent tournament removal
 
